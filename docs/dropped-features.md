@@ -182,6 +182,27 @@ launcher (`scripts/b70/fti-b70.sh`) turns on the adopted ones.
 
 ## ggml-sycl patches and backend switches
 
+### Patch 42, `GGML_SYCL_ENABLE_GRAPH=1` for the decode layer graphs -- SYCL graph record/replay (2026-11-30, shelved)
+
+Never in the series; revive from fork commit 70ad1eb (it adds `patches/ggml-sycl/42-sycl-graph-decode.patch`).
+
+- **What it did:** ggml-sycl records a graph's kernel submissions into a `sycl_ext_oneapi_graph` command graph and replays
+  it while the graph's uid (the engine gives each cached layer graph its own) and node properties stay the same, but only
+  for graphs its compatibility check accepts. Every decode layer graph failed it: `OUT_PROD` is rejected outright (patch
+  03's native kernel has no oneMKL call and no host wait) and `MUL_MAT_ID` was flagged as needing a host wait (the check
+  only knew upstream's MoE paths). Patch 42 taught the check both (`ggml_sycl_out_prod_native`; the SOA kernels' launch
+  conditions and the `GGML_SYCL_MMID_SMALL_T` per-token path in `ggml_sycl_mul_mat_id_needs_sync`), and made
+  `ggml_sycl_mul_mat_id_should_use_mmvq` refuse a SOA kernel that would decline at launch.
+- **Data (Swift IQ3_XXS, 768 replayed tokens, warm start off):** decode logits hash identical with graphs off, off
+  again and on (bit-identical). Per layer graph the host's submission fell 326 -> 16 us and the wait for it rose
+  152 -> 459 us: ~475 us either way, standalone layer-graph sum 23.8 vs 24.0 ms per step. Server hot set (same
+  512-token request, 3rd pass): 33.6 tok/s off, 34.0 on. Two graphs (oneDNN matmuls) stay unrecordable until oneDNN
+  3.12.3+.
+- **Why shelved:** once the SOA experts take their device kernels again (see the 81a22ce port), one-token decode is GPU-bound
+  and replay saves nothing; the gain does not offset the code. Worth measuring again for verify steps (2-4 tokens, the
+  check covers them) or if the host ever becomes the bottleneck again (`per replay ... launch` vs `wait` in fti-gen's
+  summary tells which).
+
 ### Patch 41, `GGML_SYCL_LIDX_DECODE=2` -- the decode indexer in another summation order (2026-10-20/21, shelved)
 
 In the launcher for one day (fork commit 2bed07b, reverted); revive from that commit.

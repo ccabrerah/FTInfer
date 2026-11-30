@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# qwfnfer installer, one command on Linux:
+# ftinfer installer, one command on Linux:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Apolog1ze-Dev/QwFN/master/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ccabrerah/FTInfer/master/scripts/install.sh | bash
 #
-# Downloads the latest release bundle (or unpacks QWFN_ZIP=/path/to/qwfnfer-linux-x86_64-cuda.zip),
-# installs it under ~/.local/share/qwfnfer, links ~/.local/bin/qwfnfer, checks the GPU driver and
+# Downloads the latest release bundle (or unpacks FTI_ZIP=/path/to/ftinfer-linux-x86_64-cuda.zip),
+# installs it under ~/.local/share/ftinfer, links ~/.local/bin/ftinfer, checks the GPU driver and
 # the C library, runs the engine once, and says how to get the model. Nothing else touches
 # your system: uninstall by deleting those two paths.
 set -euo pipefail
-REPO=${QWFN_REPO:-Apolog1ze-Dev/QwFN}
-NAME=qwfnfer-linux-x86_64-cuda
-DEST=${QWFN_HOME:-$HOME/.local/share/qwfnfer}
-BIN=${QWFN_BIN:-$HOME/.local/bin}
+REPO=${FTI_REPO:-ccabrerah/FTInfer}
+NAME=ftinfer-linux-x86_64-cuda
+DEST=${FTI_HOME:-$HOME/.local/share/ftinfer}
+BIN=${FTI_BIN:-$HOME/.local/bin}
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
-die() { printf 'qwfnfer install: %s\n' "$*" >&2; exit 1; }
+die() { printf 'ftinfer install: %s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || die "Linux only for now: the engine reads the NVMe through io_uring (Windows needs a port of that layer)"
 [ "$(uname -m)" = x86_64 ] || die "x86_64 only"
@@ -31,27 +31,27 @@ else
 fi
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-if [ -n "${QWFN_ZIP:-}" ]; then
-    cp "$QWFN_ZIP" "$tmp/$NAME.zip"
+if [ -n "${FTI_ZIP:-}" ]; then
+    cp "$FTI_ZIP" "$tmp/$NAME.zip"
 else
     url="https://github.com/$REPO/releases/latest/download/$NAME.zip"
     say "Downloading $url"
-    curl -fL --progress-bar -o "$tmp/$NAME.zip" "$url" || die "download failed. No release yet? Build from source instead (README, 'Building from source'), or pass QWFN_ZIP=/path/to/$NAME.zip"
+    curl -fL --progress-bar -o "$tmp/$NAME.zip" "$url" || die "download failed. No release yet? Build from source instead (README, 'Building from source'), or pass FTI_ZIP=/path/to/$NAME.zip"
 fi
 say "Installing into $DEST"
 rm -rf "$DEST"; mkdir -p "$DEST" "$BIN"
 unzip -q "$tmp/$NAME.zip" -d "$tmp/x"
 mv "$tmp/x/$NAME"/* "$DEST"/
-chmod +x "$DEST/qwfnfer" "$DEST/bin/qwfn-server" "$DEST/bin/qwfn-tok"
+chmod +x "$DEST/ftinfer" "$DEST/bin/fti-server" "$DEST/bin/fti-tok"
 need=$(cat "$DEST/GLIBC" 2>/dev/null || echo 2.34)
 python3 -c "import sys; v=lambda x: tuple(map(int, x.split('.'))); sys.exit(0 if v('$glibc') >= v('$need') else 1)" || die "this bundle needs glibc $need (yours: $glibc): use a newer distribution, or build from source (README)"
-ln -sfn "$DEST/qwfnfer" "$BIN/qwfnfer"
-[ -f "$DEST/scripts/claude-desktop.sh" ] && ln -sfn "$DEST/scripts/claude-desktop.sh" "$BIN/qwfnfer-claude-desktop"
+ln -sfn "$DEST/ftinfer" "$BIN/ftinfer"
+[ -f "$DEST/scripts/claude-desktop.sh" ] && ln -sfn "$DEST/scripts/claude-desktop.sh" "$BIN/ftinfer-claude-desktop"
 
 # The engine must load: every library it needs is in bin/ except the driver's libcuda.
-missing=$(LD_LIBRARY_PATH="$DEST/bin" ldd "$DEST/bin/qwfn-server" | grep "not found" || true)
+missing=$(LD_LIBRARY_PATH="$DEST/bin" ldd "$DEST/bin/fti-server" | grep "not found" || true)
 [ -z "$missing" ] || die "libraries missing on this system: $missing"
-{ LD_LIBRARY_PATH="$DEST/bin" "$DEST/bin/qwfn-server" 2>&1 || true; } | grep -q "usage: qwfn-server" || die "the engine did not start (run: LD_LIBRARY_PATH=$DEST/bin $DEST/bin/qwfn-server)"
+{ LD_LIBRARY_PATH="$DEST/bin" "$DEST/bin/fti-server" 2>&1 || true; } | grep -q "usage: fti-server" || die "the engine did not start (run: LD_LIBRARY_PATH=$DEST/bin $DEST/bin/fti-server)"
 
 # Where hf download actually puts it: HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE, $HF_HOME/hub,
 # $XDG_CACHE_HOME/huggingface/hub, ~/.cache/huggingface/hub -- huggingface_hub honours all five.
@@ -66,7 +66,7 @@ else
     echo "    pip install -U huggingface_hub"
     echo "    hf download unsloth/Qwen3.8-Flash-Next-GGUF --include \"UD-Q4_K_XL/*\" \"mmproj-F16.gguf\""
 fi
-say "Installed qwfnfer $(cat "$DEST/VERSION" 2>/dev/null || echo). Start it with:"
-echo "    qwfnfer"
-case ":$PATH:" in *":$BIN:"*) ;; *) echo "    ($BIN is not in your PATH: run $BIN/qwfnfer, or add it to PATH)" ;; esac
+say "Installed ftinfer $(cat "$DEST/VERSION" 2>/dev/null || echo). Start it with:"
+echo "    ftinfer"
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "    ($BIN is not in your PATH: run $BIN/ftinfer, or add it to PATH)" ;; esac
 echo "It opens the console at http://127.0.0.1:8090: pick a tier, press Auto-tune & start."

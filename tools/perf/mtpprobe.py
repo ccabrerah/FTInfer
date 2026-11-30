@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MTP probe against a running qwfn-server: mtpprobe.py PORT LABEL WORKLOAD [N_WARM] [N_MEAS] [N_TOK]
+"""MTP probe against a running fti-server: mtpprobe.py PORT LABEL WORKLOAD [N_WARM] [N_MEAS] [N_TOK]
 
 WORKLOAD: essay (decab's greedy essay prompt), code (a coding-agent style request, greedy),
 code-t07 (the same at temperature 0.7, top_p 0.95: what pi sends by default).

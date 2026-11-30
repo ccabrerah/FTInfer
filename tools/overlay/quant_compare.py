@@ -54,7 +54,7 @@ def main():
     ggml_h, head = sys.argv[1], sys.argv[2]
     tiers = sys.argv[3:] or ["UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL"]
     tn = ggml_types(ggml_h)
-    # our model: the head shard names its siblings by split count; qwfn loads them in file order
+    # our model: the head shard names its siblings by split count; fti loads them in file order
     d = os.path.dirname(os.path.realpath(head)) if False else os.path.dirname(head)
     base = re.sub(r"-00001-of-(\d+)\.gguf$", "", os.path.basename(head))
     count = int(re.search(r"-of-(\d+)\.gguf$", head).group(1))

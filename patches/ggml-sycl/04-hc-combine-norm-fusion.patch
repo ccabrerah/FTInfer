@@ -133,7 +133,7 @@ index 94e7408..32d15d9 100644
  bool ggml_sycl_can_fuse(const ggml_cgraph * cgraph, int node_idx, std::initializer_list<enum ggml_op> ops,
                          std::initializer_list<enum ggml_unary_op> unary_ops);
  
-+// OUT_PROD -> ADD -> RMS_NORM -> MUL starting at node_idx (the qwfn hyper-connection
++// OUT_PROD -> ADD -> RMS_NORM -> MUL starting at node_idx (the fti hyper-connection
 +// combine + norm), serviced by ggml_sycl_op_hc_combine_norm(). Off unless GGML_SYCL_FUSE_HC
 +// is set: 1 enables it, 2 also logs the first declines with their reason.
 +// Returns 0 (not fusable), 1 (one pass) or 2 (two passes: Xn aliases an input that is
@@ -170,7 +170,7 @@ index 36576e9..dcc0b52 100644
          ss0, ss1, ss2, ss3, ds0, ds1, ds2, ds3, eps, scale_mul, main_stream, ctx.device);
  }
  
-+// OUT_PROD -> ADD -> RMS_NORM -> MUL in one pass: the qwfn hyper-connection combine
++// OUT_PROD -> ADD -> RMS_NORM -> MUL in one pass: the fti hyper-connection combine
 +// followed by the RMS-norm prologue of the next mix. Per row (c, t) of E columns:
 +//   R2[e] = R[e] + y[e] * w[c]           (OUT_PROD with inner dim 1 is one product)
 +//   Xn[e] = R2[e] * rsqrt(mean(R2^2) + eps) * gamma[e]
@@ -347,7 +347,7 @@ index 0d7a7ed..91ae948 100644
  };
  
  // GGML_OP_RMS_NORM + GGML_OP_MUL + GGML_OP_ADD (+ GGML_OP_MUL)
-+// The qwfn hyper-connection combine + norm, as qwfn_graph.cpp builds it: OUT_PROD (inner
++// The fti hyper-connection combine + norm, as fti_graph.cpp builds it: OUT_PROD (inner
 +// dim 1) -> ADD -> RMS_NORM -> MUL, with the ADD result also consumed downstream. The
 +// output adds R2 back onto Xn so that both fused-kernel outputs are checked.
 +struct test_hc_combine_norm : public test_case {

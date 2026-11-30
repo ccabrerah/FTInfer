@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrite a GGUF shard keeping only the tensors an overlay head resolves to it (qwfn: the first tensor of a name
+"""Rewrite a GGUF shard keeping only the tensors an overlay head resolves to it (fti: the first tensor of a name
 across the head's parts wins). KV metadata is copied byte for byte except
 split.tensors.count, which drops by the number of tensors removed; kept tensors keep their order and alignment.
   tools/overlay/shard_prune.py OVERLAY_DIR SHARD OUT   writes OUT, then checks every kept tensor's bytes against SHARD.

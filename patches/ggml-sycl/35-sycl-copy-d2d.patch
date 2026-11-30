@@ -1,7 +1,7 @@
 From: Carlos Cabrera H. <6750732+ccabrerah@users.noreply.github.com>
 Subject: [PATCH 35] ggml-sycl: ggml_backend_sycl_copy_d2d_async, a device-to-device copy on a backend's queue
 
-For the engine's expert promotions (QWFN_PROMOTE_D2D): the victim's bytes are copied aside on the compute queue
+For the engine's expert promotions (FTI_PROMOTE_D2D): the victim's bytes are copied aside on the compute queue
 (microseconds, in order before the upload overwrites the slot) and read back to the host from the staging copy on a side
 queue (patch 33), beside the next layer's kernels. Reachable as the reg proc "ggml_backend_sycl_copy_d2d_async".
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Warm decode measurement against a running qwfn-server.
+"""Warm decode measurement against a running fti-server.
 
 usage: decab.py PORT LABEL [N_WARM] [N_MEAS] [N_TOK]
 Sends N_WARM + N_MEAS identical greedy requests (so every arm decodes the same tokens and routes to the same

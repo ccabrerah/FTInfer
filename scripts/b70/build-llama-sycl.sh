@@ -1,11 +1,11 @@
 #!/bin/bash
-# The ggml/llama.cpp tree QwFNfer-xpu runs on: ggml-org/llama.cpp at a0e6dc7 (master of 2026-10-14; bbdd9f2 up to v0.4.0) plus the ggml-sycl patch series in
+# The ggml/llama.cpp tree FTInfer runs on: ggml-org/llama.cpp at a0e6dc7 (master of 2026-10-14; bbdd9f2 up to v0.4.0) plus the ggml-sycl patch series in
 # patches/ggml-sycl (applied in file-name order), built for Intel GPUs with oneAPI (icx/icpx) and oneDNN.
 #   scripts/b70/build-llama-sycl.sh [DIR]        (default ~/src/llama-b70)
 # Needs: the oneAPI Base Toolkit (setvars.sh), a SYCL build of oneDNN (DNNL_DIR, default /opt/onednn-sycl),
 # CMake and Ninja. The engine is then configured with
 #   -DLLAMA_CPP_ROOT=DIR -DLLAMA_CPP_BUILD=DIR/build-sycl/bin
-# and runs with QWFN_GGML_BACKENDS=DIR/build-sycl/bin.
+# and runs with FTI_GGML_BACKENDS=DIR/build-sycl/bin.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 DIR=${1:-$HOME/src/llama-b70}

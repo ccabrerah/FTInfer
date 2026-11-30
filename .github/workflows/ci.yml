@@ -18,7 +18,7 @@ name: ci
 #   2. GGML_TYPE_{Q2_0,IQ4_NL,Q8_0}_SOA -- only this repo's patches add them. The release builds
 #      take the enum half via .github/scripts/soa-enums.patch: declaring the types is all a CPU/CUDA
 #      build needs, since the SOA layout is Intel-SYCL-only and the engine's SOA staging is env-gated
-#      (QWFN_Q2_SOA/QWFN_IQ4_SOA/QWFN_Q8_SOA), so the unpatched libggml never sees those types. The
+#      (FTI_Q2_SOA/FTI_IQ4_SOA/FTI_Q8_SOA), so the unpatched libggml never sees those types. The
 #      Linux job builds the real patched tree.
 #
 # Caching (actions/cache, per repo/branch, 10 GB cap, 7-day LRU eviction; GitHub-hosted runners
@@ -244,14 +244,14 @@ jobs:
         run: |
           python tools\make_synth_gguf.py synth.gguf
           if ($LASTEXITCODE) { exit 1 }
-          build\qwfn-inspect.exe synth.gguf
+          build\fti-inspect.exe synth.gguf
           if ($LASTEXITCODE) { exit 1 }
-          build\qwfn-iobench.exe synth.gguf --tokens 8 --ram 2
-          if ($LASTEXITCODE) { "qwfn-iobench exited with $LASTEXITCODE"; exit 1 }
-          $out = (cmd /c "build\qwfn-iobench.exe synth.gguf --tokens 8 --ram 1 2>&1") -join "`n"
-          if ($LASTEXITCODE -or $out -notmatch 'less than 1 GB') { $out; "qwfn-iobench with a refused RAM tier exited with $LASTEXITCODE"; exit 1 }
-          $out = (cmd /c "build\qwfn-server.exe 2>&1") -join "`n"
-          if ($out -notmatch 'usage: qwfn-server') { $out; throw 'qwfn-server does not start (missing DLL?)' }
+          build\fti-iobench.exe synth.gguf --tokens 8 --ram 2
+          if ($LASTEXITCODE) { "fti-iobench exited with $LASTEXITCODE"; exit 1 }
+          $out = (cmd /c "build\fti-iobench.exe synth.gguf --tokens 8 --ram 1 2>&1") -join "`n"
+          if ($LASTEXITCODE -or $out -notmatch 'less than 1 GB') { $out; "fti-iobench with a refused RAM tier exited with $LASTEXITCODE"; exit 1 }
+          $out = (cmd /c "build\fti-server.exe 2>&1") -join "`n"
+          if ($out -notmatch 'usage: fti-server') { $out; throw 'fti-server does not start (missing DLL?)' }
           # the usage exits 1, and the runner's wrapper ends the step with `exit $LASTEXITCODE`
           exit 0
       - name: Tiny model, the engine against llama.cpp
@@ -261,7 +261,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
       - name: Console API over a model cache
         run: |
-          python -m py_compile tools\qwfn_console.py tools\qwfn_router.py tools\make_synth_gguf.py
+          python -m py_compile tools\fti_console.py tools\fti_router.py tools\make_synth_gguf.py
           if ($LASTEXITCODE) { exit 1 }
           python .github\scripts\console_units.py
           if ($LASTEXITCODE) { exit 1 }
@@ -269,7 +269,7 @@ jobs:
           New-Item -ItemType Directory -Force $snap | Out-Null
           Copy-Item synth.gguf "$snap\Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00001.gguf"
           $env:HF_HUB_CACHE = "$env:RUNNER_TEMP\hf"
-          $console = Start-Process python -ArgumentList 'tools\qwfn_console.py', '--port', '18090' -PassThru -NoNewWindow -RedirectStandardOutput console.log -RedirectStandardError console.err
+          $console = Start-Process python -ArgumentList 'tools\fti_console.py', '--port', '18090' -PassThru -NoNewWindow -RedirectStandardOutput console.log -RedirectStandardError console.err
           python .github\scripts\console_smoke.py 18090
           $rc = $LASTEXITCODE
           Stop-Process -Id $console.Id -Force -ErrorAction SilentlyContinue

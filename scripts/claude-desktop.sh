@@ -3,14 +3,14 @@
 #
 # Claude Desktop has a third-party inference mode that takes any server speaking the
 # Anthropic Messages API (this one does: POST /v1/messages). This script starts
-# qwfn-server through the console if it is not running, writes a Claude Desktop profile
+# fti-server through the console if it is not running, writes a Claude Desktop profile
 # whose inference provider is that server, and launches Claude Desktop on that profile.
 # The profile is separate from your normal one (Electron's --user-data-dir), so the Claude
 # Desktop signed into your claude.ai account is untouched and can keep running next to it.
 # The app keeps third-party data in a "-3p" sibling of its user-data directory and moves
 # there once a configuration is applied, so the profile is two directories:
-# ~/.config/Claude-qwfnfer (the launch directory, holding the instance lock) and
-# ~/.config/Claude-qwfnfer-3p (the configuration, chats and sessions).
+# ~/.config/Claude-ftinfer (the launch directory, holding the instance lock) and
+# ~/.config/Claude-ftinfer-3p (the configuration, chats and sessions).
 #
 #   scripts/claude-desktop.sh                 start the engine if needed, launch the app
 #   scripts/claude-desktop.sh --restart       quit the local-model instance first (after a change)
@@ -21,16 +21,16 @@
 #                       accepts ids that look like Claude models; the server ignores the name,
 #                       and the picker shows the model the server really serves)
 #   --server-port N     the engine's port (8080)      --console-port N   the console's (8090)
-#   --profile DIR       the profile directory (default ~/.config/Claude-qwfnfer)
+#   --profile DIR       the profile directory (default ~/.config/Claude-ftinfer)
 #
 # Works from the release bundle (this file under scripts/ next to bin/ and tools/) and
 # from a source checkout.
 set -u
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-[ -f "$HERE/tools/qwfn_console.py" ] || HERE=$(cd "$HERE/.." && pwd)
-[ -f "$HERE/tools/qwfn_console.py" ] || { echo "claude-desktop.sh: tools/qwfn_console.py not found next to $0" >&2; exit 1; }
+[ -f "$HERE/tools/fti_console.py" ] || HERE=$(cd "$HERE/.." && pwd)
+[ -f "$HERE/tools/fti_console.py" ] || { echo "claude-desktop.sh: tools/fti_console.py not found next to $0" >&2; exit 1; }
 
-server_port=8080; console_port=8090; model="claude-sonnet-5"; profile="${XDG_CONFIG_HOME:-$HOME/.config}/Claude-qwfnfer"
+server_port=8080; console_port=8090; model="claude-sonnet-5"; profile="${XDG_CONFIG_HOME:-$HOME/.config}/Claude-ftinfer"
 start_server=1; restart=0; stop=0; reset=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -85,11 +85,11 @@ if ! up "$server"; then
     if ! curl -s -m 2 "$console/api/status" >/dev/null 2>&1; then
         say "starting the console at $console with the last served model"
         [ -f "$HERE/bin/libggml-base.so.0" ] && export LD_LIBRARY_PATH="$HERE/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-        mkdir -p "$HOME/.cache/qwfn-console"
-        (cd "$HERE" && setsid nohup python3 tools/qwfn_console.py --port "$console_port" --server-port "$server_port" --start \
-            >"$HOME/.cache/qwfn-console/console.log" 2>&1 &)
+        mkdir -p "$HOME/.cache/fti-console"
+        (cd "$HERE" && setsid nohup python3 tools/fti_console.py --port "$console_port" --server-port "$server_port" --start \
+            >"$HOME/.cache/fti-console/console.log" 2>&1 &)
         for _ in $(seq 1 30); do curl -s -m 2 "$console/api/status" >/dev/null 2>&1 && break; sleep 1; done
-        curl -s -m 2 "$console/api/status" >/dev/null 2>&1 || die "the console did not come up; see ~/.cache/qwfn-console/console.log"
+        curl -s -m 2 "$console/api/status" >/dev/null 2>&1 || die "the console did not come up; see ~/.cache/fti-console/console.log"
     else
         last=$(curl -s -m 5 "$console/api/config" | python3 -c 'import json,sys; l=json.load(sys.stdin).get("last") or {}; print(l.get("model",""), l.get("preset","coding"))')
         set -- $last
@@ -100,7 +100,7 @@ if ! up "$server"; then
     fi
     say "waiting for the engine at $server (a cold start loads the model: up to a few minutes)"
     for _ in $(seq 1 240); do up "$server" && break; sleep 2; done
-    up "$server" || die "the engine did not answer at $server; see ~/.cache/qwfn-console/server.log"
+    up "$server" || die "the engine did not answer at $server; see ~/.cache/fti-console/server.log"
 fi
 served=$(curl -s -m 5 "$server/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null)
 [ -n "$served" ] || served=qwen3.8-flash-next
@@ -116,7 +116,7 @@ meta_path = os.path.join(lib, "_meta.json")
 meta = {"appliedId": "", "entries": []}
 try: meta = json.load(open(meta_path))
 except Exception: pass
-ids = [e["id"] for e in meta.get("entries", []) if e.get("name") == "qwfnfer"]
+ids = [e["id"] for e in meta.get("entries", []) if e.get("name") == "ftinfer"]
 cid = ids[0] if ids else str(uuid.uuid4())
 conf = {
     "inferenceProvider": "gateway",
@@ -138,7 +138,7 @@ except Exception: pass
 if old != conf:
     with open(path, "w") as f: json.dump(conf, f, indent=2)
     os.chmod(path, 0o600)
-if not ids: meta.setdefault("entries", []).append({"id": cid, "name": "qwfnfer"})
+if not ids: meta.setdefault("entries", []).append({"id": cid, "name": "ftinfer"})
 applied_before = meta.get("appliedId")
 meta["appliedId"] = cid
 with open(meta_path, "w") as f: json.dump(meta, f, indent=2)

@@ -4,7 +4,7 @@ log_tiers (what the engine built, a disabled VRAM tier read as zero), parse_pcie
 import importlib.util, os, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("qwfn_console", os.path.join(here, "..", "..", "tools", "qwfn_console.py"))
+spec = importlib.util.spec_from_file_location("fti_console", os.path.join(here, "..", "..", "tools", "fti_console.py"))
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 fails = []
@@ -16,11 +16,11 @@ def tiers(lines):
     c.log_tail = lambda n=60: lines
     return c.log_tiers()
 
-t = tiers(["[qwfn] expert VRAM tier: 8.52 GB, 2730 blocks (11.1%)", "[qwfn] expert RAM tier: 15.00 GB arena (pinned), 4800 of 24576 expert blocks (19.5%)"])
+t = tiers(["[fti] expert VRAM tier: 8.52 GB, 2730 blocks (11.1%)", "[fti] expert RAM tier: 15.00 GB arena (pinned), 4800 of 24576 expert blocks (19.5%)"])
 check(t == {"vram_tier_gb": 8.52, "vram_tier_blocks": 2730, "ram_tier_gb": 15.0}, "log_tiers: both tiers built %s" % t)
-t = tiers(["[qwfn] VRAM tier disabled: no device memory available", "[qwfn] expert RAM tier: 26.96 GB arena (pinned), 12003 of 24576 expert blocks (48.8%)"])
+t = tiers(["[fti] VRAM tier disabled: no device memory available", "[fti] expert RAM tier: 26.96 GB arena (pinned), 12003 of 24576 expert blocks (48.8%)"])
 check(t.get("vram_tier_gb") == 0.0 and t.get("vram_tier_disabled") is True, "log_tiers: a disabled VRAM tier reads as zero %s" % t)
-t = tiers(["[qwfn] VRAM tier disabled: no device memory available", "[qwfn] expert VRAM tier: 3.00 GB, 900 blocks (3.6%)"])
+t = tiers(["[fti] VRAM tier disabled: no device memory available", "[fti] expert VRAM tier: 3.00 GB, 900 blocks (3.6%)"])
 check(t.get("vram_tier_gb") == 3.0 and "vram_tier_disabled" not in t, "log_tiers: a tier built after a disabled one wins %s" % t)
 check(tiers(["nothing"]) == {}, "log_tiers: no tier lines, no tiers")
 

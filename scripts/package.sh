@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build the relocatable Linux release bundle: dist/qwfnfer-linux-x86_64-cuda.zip
+# Build the relocatable Linux release bundle: dist/ftinfer-linux-x86_64-cuda.zip
 #
 # The bundle carries everything but the NVIDIA driver: the engine and the tokenizer tool
-# (built with QWFN_PORTABLE: x86-64-v3 code, libraries next to the binaries; the glibc
+# (built with FTI_PORTABLE: x86-64-v3 code, libraries next to the binaries; the glibc
 # floor is the build machine's, written to the bundle's GLIBC file and refused by install.sh
 # on anything older -- so build on the oldest distribution you mean to support), ggml/llama.cpp's shared libraries from a portable build (GGML_NATIVE=OFF, every
 # CPU variant, CUDA architectures 75-120), the CUDA runtime libraries NVIDIA redistributes
@@ -12,7 +12,7 @@
 # off this machine, and cached in RUNTIME_LIBS. A copied library is built for the build machine's CPU,
 # and a distribution that compiles its packages for AVX-512 puts AVX-512 into all of them: into
 # libgomp and liburing as instructions that fault where they are not supported, and into
-# libstdc++.a and libgcc.a -- which QWFN_PORTABLE used to link statically -- as an ISA property
+# libstdc++.a and libgcc.a -- which FTI_PORTABLE used to link statically -- as an ISA property
 # the linker ORs into every binary, marking it "x86-64-v4 needed" whatever -march the engine
 # itself was built with and leaving glibc's loader to refuse it on every CPU without AVX-512.
 # Ubuntu's amd64 packages are plain x86-64. The ISA check below fails the build if v4 reaches
@@ -25,12 +25,12 @@
 #
 # Inputs:
 #   LLAMA_CPP_ROOT  llama.cpp source (ggml headers, vendor/)         default ~/.unsloth/llama.cpp
-#   GGML_LIBS       portable ggml/llama shared libraries              default ~/.cache/qwfnfer-build/ggml/bin
+#   GGML_LIBS       portable ggml/llama shared libraries              default ~/.cache/ftinfer-build/ggml/bin
 #                   Built once from Unsloth's llama.cpp (commit ca14269; the b10798-mix-659e406 tag
 #                   has been moved to a commit without qwen4exp, see README), library targets only:
 #
 #                     H=$PWD/cmake/glibc_compat.h
-#                     cmake -S ~/.unsloth/llama.cpp -B ~/.cache/qwfnfer-build/ggml -G Ninja \
+#                     cmake -S ~/.unsloth/llama.cpp -B ~/.cache/ftinfer-build/ggml -G Ninja \
 #                       -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON \
 #                       -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON \
 #                       -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120" \
@@ -38,12 +38,12 @@
 #                       -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF \
 #                       -DCMAKE_C_FLAGS="-include $H -fno-math-errno" -DCMAKE_CXX_FLAGS="-include $H -fno-math-errno" \
 #                       -DCMAKE_CUDA_FLAGS="-Xcompiler=-fno-math-errno -Xcompiler=-include,$H"
-#                     cmake --build ~/.cache/qwfnfer-build/ggml
+#                     cmake --build ~/.cache/ftinfer-build/ggml
 #
 #                   On a distribution whose compiler the CUDA toolkit refuses, add
 #                   CC=gcc-12 CXX=g++-12 and -DCMAKE_CUDA_HOST_COMPILER=g++-12.
 #   CUDA_LIBS       where libcudart/libcublas/libcublasLt live         default /opt/cuda/lib64 or /usr/local/cuda/lib64
-#   RUNTIME_LIBS    libstdc++.so.6, libgcc_s.so.1, libgomp.so.1,        default ~/.cache/qwfnfer-build/runtime
+#   RUNTIME_LIBS    libstdc++.so.6, libgcc_s.so.1, libgomp.so.1,        default ~/.cache/ftinfer-build/runtime
 #                   liburing.so.2. Downloaded on the first run and kept, each .deb checked
 #                   against the SHA256 in the archive's own index; put your own four .so files
 #                   there to skip the download entirely.
@@ -56,23 +56,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LLAMA_CPP_ROOT=${LLAMA_CPP_ROOT:-$HOME/.unsloth/llama.cpp}
-GGML_LIBS=${GGML_LIBS:-$HOME/.cache/qwfnfer-build/ggml/bin}
+GGML_LIBS=${GGML_LIBS:-$HOME/.cache/ftinfer-build/ggml/bin}
 if [ -z "${CUDA_LIBS:-}" ]; then
     for d in /opt/cuda/lib64 /usr/local/cuda/lib64 /usr/local/cuda/targets/x86_64-linux/lib; do [ -f "$d/libcudart.so.13" ] && CUDA_LIBS=$d && break; done
 fi
 : "${CUDA_LIBS:?no CUDA runtime libraries found; set CUDA_LIBS}"
 VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || date +%Y%m%d)}
-RUNTIME_LIBS=${RUNTIME_LIBS:-$HOME/.cache/qwfnfer-build/runtime}
+RUNTIME_LIBS=${RUNTIME_LIBS:-$HOME/.cache/ftinfer-build/runtime}
 RUNTIME_SUITE=${RUNTIME_SUITE:-noble}
 RUNTIME_SOS="libstdc++.so.6 libgcc_s.so.1 libgomp.so.1 liburing.so.2"
-NAME=qwfnfer-linux-x86_64-cuda
+NAME=ftinfer-linux-x86_64-cuda
 OUT=dist/$NAME
 
 [ -f "$GGML_LIBS/libggml-cuda.so" ] || { echo "no portable ggml build at $GGML_LIBS (libggml-cuda.so missing)" >&2; exit 1; }
 echo "== engine (portable build against $GGML_LIBS)"
-cmake -S . -B build-portable -G Ninja -DCMAKE_BUILD_TYPE=Release -DQWFN_PORTABLE=ON \
+cmake -S . -B build-portable -G Ninja -DCMAKE_BUILD_TYPE=Release -DFTI_PORTABLE=ON \
       -DLLAMA_CPP_ROOT="$LLAMA_CPP_ROOT" -DLLAMA_CPP_BUILD="$GGML_LIBS" > build-portable.cmake.log 2>&1 || { tail -20 build-portable.cmake.log; exit 1; }
-cmake --build build-portable --target qwfn-server qwfn-tok > build-portable.log 2>&1 || { grep -A 12 -E "FAILED|error:" build-portable.log | head -60; exit 1; }
+cmake --build build-portable --target fti-server fti-tok > build-portable.log 2>&1 || { grep -A 12 -E "FAILED|error:" build-portable.log | head -60; exit 1; }
 tail -1 build-portable.log
 
 have_runtime=yes
@@ -116,20 +116,20 @@ fi
 
 echo "== bundle $OUT"
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/tools/console"
-cp build-portable/qwfn-server build-portable/qwfn-tok "$OUT/bin/"
+cp build-portable/fti-server build-portable/fti-tok "$OUT/bin/"
 # real files under their sonames: a zip carries no symlinks
 for so in libggml-base.so.0 libggml.so.0 libllama.so.0 libggml-cuda.so; do cp -L "$GGML_LIBS/$so" "$OUT/bin/"; done
 for so in "$GGML_LIBS"/libggml-cpu-*.so; do cp -L "$so" "$OUT/bin/"; done
 for so in libcudart.so.13 libcublas.so.13 libcublasLt.so.13; do cp -L "$CUDA_LIBS/$so" "$OUT/bin/"; done
 for so in $RUNTIME_SOS; do cp -L "$RUNTIME_LIBS/$so" "$OUT/bin/"; done
-cp tools/qwfn_console.py tools/qwfn_router.py "$OUT/tools/"; cp tools/console/index.html "$OUT/tools/console/"
-cp scripts/qwfnfer "$OUT/qwfnfer"; chmod +x "$OUT/qwfnfer" "$OUT/bin/qwfn-server" "$OUT/bin/qwfn-tok"
+cp tools/fti_console.py tools/fti_router.py "$OUT/tools/"; cp tools/console/index.html "$OUT/tools/console/"
+cp scripts/ftinfer "$OUT/ftinfer"; chmod +x "$OUT/ftinfer" "$OUT/bin/fti-server" "$OUT/bin/fti-tok"
 mkdir -p "$OUT/scripts"; cp scripts/claude-desktop.sh "$OUT/scripts/"; chmod +x "$OUT/scripts/claude-desktop.sh"
 cp README.md LICENSE "$OUT/"; echo "$VERSION" > "$OUT/VERSION"
 cat > "$OUT/INSTALL.txt" <<EOF
-qwfnfer $VERSION -- Qwen3.8-Flash-Next on one 16 GB GPU (Linux x86_64, NVIDIA)
+ftinfer $VERSION -- Qwen3.8-Flash-Next on one 16 GB GPU (Linux x86_64, NVIDIA)
 
-1. Unzip anywhere and run:   ./qwfnfer
+1. Unzip anywhere and run:   ./ftinfer
    (opens the console at http://127.0.0.1:8090; needs python3 and an NVIDIA driver 580 or newer)
 2. Get the model once:       hf download unsloth/Qwen3.8-Flash-Next-GGUF --include "UD-Q4_K_XL/*" "mmproj-F16.gguf"
    (pip install -U huggingface_hub for the hf command; the console finds the files in the Hugging Face cache)
@@ -140,15 +140,15 @@ Everything the engine needs is in bin/ except the NVIDIA driver. See README.md.
 EOF
 
 echo "== checks"
-missing=$(LD_LIBRARY_PATH="$PWD/$OUT/bin" ldd "$OUT/bin/qwfn-server" "$OUT/bin/libggml-cuda.so" | grep "not found" || true)
+missing=$(LD_LIBRARY_PATH="$PWD/$OUT/bin" ldd "$OUT/bin/fti-server" "$OUT/bin/libggml-cuda.so" | grep "not found" || true)
 [ -z "$missing" ] || { echo "unresolved libraries:"; echo "$missing"; exit 1; }
-outside=$(LD_LIBRARY_PATH="$PWD/$OUT/bin" ldd "$OUT/bin/qwfn-server" "$OUT/bin/libggml-cuda.so" | sed -n 's/.*=> \(.*\) (0x.*/\1/p' | grep -v -F "$PWD/$OUT/bin/" | grep -v -E "/(libc|libm|libdl|libpthread|librt|libcuda|ld-linux)[.-]" | sort -u || true)
+outside=$(LD_LIBRARY_PATH="$PWD/$OUT/bin" ldd "$OUT/bin/fti-server" "$OUT/bin/libggml-cuda.so" | sed -n 's/.*=> \(.*\) (0x.*/\1/p' | grep -v -F "$PWD/$OUT/bin/" | grep -v -E "/(libc|libm|libdl|libpthread|librt|libcuda|ld-linux)[.-]" | sort -u || true)
 [ -z "$outside" ] || echo "note: resolved outside the bundle (expected only base-system libraries): $outside"
-floor=$(for f in "$OUT"/bin/*.so* "$OUT"/bin/qwfn-server; do objdump -T "$f" 2>/dev/null | grep -o "GLIBC_[0-9.]*"; done | sort -V | uniq | tail -1)
+floor=$(for f in "$OUT"/bin/*.so* "$OUT"/bin/fti-server; do objdump -T "$f" 2>/dev/null | grep -o "GLIBC_[0-9.]*"; done | sort -V | uniq | tail -1)
 echo "glibc floor of the bundle: $floor"; echo "${floor#GLIBC_}" > "$OUT/GLIBC"
 # grep finds nothing in a binary that imports no GLIBCXX at all, and pipefail would take the
 # whole build down with it, so every one of these is allowed to come back empty.
-cxxneed=$(for f in "$OUT"/bin/qwfn-server "$OUT"/bin/qwfn-tok "$OUT"/bin/libggml*.so* "$OUT"/bin/libllama.so.0; do objdump -T "$f" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; done | sort -V | uniq | tail -1)
+cxxneed=$(for f in "$OUT"/bin/fti-server "$OUT"/bin/fti-tok "$OUT"/bin/libggml*.so* "$OUT"/bin/libllama.so.0; do objdump -T "$f" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; done | sort -V | uniq | tail -1)
 cxxhave=$({ readelf -V "$OUT/bin/libstdc++.so.6" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; } | sort -V | uniq | tail -1)
 if [ -n "$cxxneed" ] && [ "$(printf '%s\n%s\n' "$cxxneed" "$cxxhave" | sort -V | tail -1)" != "$cxxhave" ]; then
     echo "the bundled libstdc++ carries $cxxhave, but the engine and the ggml libraries want $cxxneed" >&2
@@ -169,7 +169,7 @@ command -v readelf > /dev/null || { echo "readelf (binutils) is needed to check 
 # The ISA *used* property is the arbiter. Where it shows no v4 the marker is false and its v4
 # bit is cleared here, leaving the rest of the note -- CET among it -- alone. Where it shows v4
 # there is real AVX-512 in the file and the check below fails the build, as it should.
-for eng in qwfn-server qwfn-tok; do
+for eng in fti-server fti-tok; do
     f="$OUT/bin/$eng"
     needed=$(readelf -n "$f" 2>/dev/null | grep -oE "x86 ISA needed:.*" || true)
     used=$(readelf -n "$f" 2>/dev/null | grep -oE "x86 ISA used:.*" || true)
@@ -207,7 +207,7 @@ PY
     rm -f "$OUT/note.bin"
 done
 v4=""; checked=""
-for so in qwfn-server qwfn-tok libggml-base.so.0 libggml.so.0 libllama.so.0 libggml-cuda.so $RUNTIME_SOS; do
+for so in fti-server fti-tok libggml-base.so.0 libggml.so.0 libllama.so.0 libggml-cuda.so $RUNTIME_SOS; do
     checked="$checked $so"
     if readelf -n "$OUT/bin/$so" 2>/dev/null | grep -qE "x86 ISA (needed|used):.*x86-64-v4"; then v4="$v4 $so"; fi
 done
@@ -221,7 +221,7 @@ if [ -n "$v4" ]; then
     exit 1
 fi
 echo "ISA level: x86-64-v3, no AVX-512 in$checked"
-if { "$OUT/bin/qwfn-server" 2>&1 || true; } | grep -q "usage: qwfn-server"; then echo "qwfn-server runs (libraries from bin/ via RUNPATH)"; else echo "qwfn-server does not start" >&2; exit 1; fi
+if { "$OUT/bin/fti-server" 2>&1 || true; } | grep -q "usage: fti-server"; then echo "fti-server runs (libraries from bin/ via RUNPATH)"; else echo "fti-server does not start" >&2; exit 1; fi
 python3 - "$OUT" "dist/$NAME.zip" <<'EOF'
 import os, sys, zipfile, stat
 src, dst = sys.argv[1], sys.argv[2]

@@ -1,7 +1,7 @@
 # Parameters: command-line flags and environment variables
 
 Everything the engine, its tools and the patched ggml-sycl backend read, in one place. The B70 column says what
-`scripts/b70/qwfn-b70.sh` (the production configuration, [B70-config.md](B70-config.md)) sets; blank means the
+`scripts/b70/fti-b70.sh` (the production configuration, [B70-config.md](B70-config.md)) sets; blank means the
 default. Rules that hold throughout:
 
 - **Flags**: a repeated flag takes its last value, so a supervisor can append overrides to the launcher's.
@@ -9,13 +9,13 @@ default. Rules that hold throughout:
 - **Switches** (`=1`) are on when set to anything unless the table gives values; the ggml-sycl ones are off unless set
   and change nothing when off. "Diagnostic" and "A/B" entries exist for measurement, not for production.
 
-Keeping this file current: every flag is parsed in `tools/qwfn_server.cpp` / `tools/qwfn_gen.cpp` (`a == "--..."`),
+Keeping this file current: every flag is parsed in `tools/fti_server.cpp` / `tools/fti_gen.cpp` (`a == "--..."`),
 every variable is a `getenv("...")` in `src/`, `tools/` or `patches/ggml-sycl/`; a new one gets a row here in the same
 commit.
 
-## 1. `qwfn-server` flags
+## 1. `fti-server` flags
 
-`qwfn-server <shard.gguf> [options]` -- OpenAI and Anthropic APIs on one engine.
+`fti-server <shard.gguf> [options]` -- OpenAI and Anthropic APIs on one engine.
 
 | Flag | Default | B70 | What it does |
 |---|---|---|---|
@@ -48,7 +48,7 @@ commit.
 | `--timeshare N` | 0 (off) | set by the deployment | Time-share the engine between up to N open requests; request N+1 gets 503. One runs per quantum, then parks (at a decode step or between prefill passes) for an open request whose session used the engine less lately. Needs `--prefix-cache`. |
 | `--quantum S` | 30 | | Seconds a request holds the engine before it may yield. |
 | `--linger S` | 1 | | After a request completes, seconds its session's next request goes first (and continues that session's quantum). |
-| `--mtp PATH` | off | from `QWFN_B70_MTP` | The draft head (nextn GGUF): each step carries its draft, verified by the trunk (exact). |
+| `--mtp PATH` | off | from `FTI_B70_MTP` | The draft head (nextn GGUF): each step carries its draft, verified by the trunk (exact). |
 | `--mtp-drafts N` | 1 | 1 | Most head drafts per step (1-3). |
 | `--lookup-drafts N` | 0 (off) | | With `--mtp`: prompt-lookup drafts (0-3) when the reply copies its context; each draft beyond `--mtp-drafts` adds a ~76 MB rollback snapshot. |
 | `--spec-ahead N` | 1 | | Layers ahead the expert predictor looks (1 or 2). |
@@ -66,24 +66,24 @@ Per request (not flags): `reasoning_effort`, `reasoning_budget`, `max_tokens`, `
 or Anthropic `metadata.user_id` name the session for time sharing; without them the conversation's opening does.
 `GET/POST /props` changes the defaults at runtime (reasoning effort, max tokens, sampling presets, `dump_requests`).
 
-## 2. `scripts/b70/qwfn-b70.sh` (the B70 launcher)
+## 2. `scripts/b70/fti-b70.sh` (the B70 launcher)
 
-Execs `qwfn-server` with the B70 flags above and exports the switches marked in sections 4-6. Its inputs:
+Execs `fti-server` with the B70 flags above and exports the switches marked in sections 4-6. Its inputs:
 
 | Variable | Default | What it is |
 |---|---|---|
-| `QWFN_B70_GSQ` | required | Directory with the GSQ-RCO Q2_0 shards (the stock model; its first shard gives the tokenizer). |
-| `QWFN_B70_HEAD` | the stock first shard | An overlay head (`scripts/b70/build-overlay.sh`) to load instead. |
-| `QWFN_B70_LLAMA` | `$HOME/src/llama-b70` | The patched ggml tree (`scripts/b70/build-llama-sycl.sh`); its `build-sycl/bin` is the backend dir. |
-| `QWFN_B70_MTP` | unset | The MTP draft head. When set: `--vram 24 --mtp ... --mtp-drafts 1`, `QWFN_MTP_EXPERTS_VRAM=1`, `QWFN_NO_SPEC_L0=1`. |
-| `QWFN_B70_DRAFT_VOCAB` | unset | With `QWFN_B70_MTP`: the token ids the head may draft (`QWFN_MTP_DRAFT_VOCAB`). |
+| `FTI_B70_GSQ` | required | Directory with the GSQ-RCO Q2_0 shards (the stock model; its first shard gives the tokenizer). |
+| `FTI_B70_HEAD` | the stock first shard | An overlay head (`scripts/b70/build-overlay.sh`) to load instead. |
+| `FTI_B70_LLAMA` | `$HOME/src/llama-b70` | The patched ggml tree (`scripts/b70/build-llama-sycl.sh`); its `build-sycl/bin` is the backend dir. |
+| `FTI_B70_MTP` | unset | The MTP draft head. When set: `--vram 24 --mtp ... --mtp-drafts 1`, `FTI_MTP_EXPERTS_VRAM=1`, `FTI_NO_SPEC_L0=1`. |
+| `FTI_B70_DRAFT_VOCAB` | unset | With `FTI_B70_MTP`: the token ids the head may draft (`FTI_MTP_DRAFT_VOCAB`). |
 | `ONEAPI` | `/opt/intel/oneapi/setvars.sh` | oneAPI environment script. |
 
 Extra arguments are appended to the server's command line (later values win).
 
-## 3. `qwfn-gen` flags (benchmark and test tool)
+## 3. `fti-gen` flags (benchmark and test tool)
 
-`qwfn-gen <shard.gguf> [options]`: one prompt, then a decode or a replay; prints rates, tier statistics and, with
+`fti-gen <shard.gguf> [options]`: one prompt, then a decode or a replay; prints rates, tier statistics and, with
 `--ppl`, the replay NLL. Shares the engine flags of section 1 (`--ctx --kv --batch --prefill-chunk --ubatch-kv
 --prefill-decode-max --no-prefill-overlap --ram --ram-frac --vram --reserve --threads --cpu --state-host --no-qsa
 --indexer-top-k --spec-* --predictor --gate-drop --skip-miss --mtp --mtp-drafts`); `--vram-reserve MB` is its name for
@@ -94,7 +94,7 @@ Extra arguments are appended to the server's command line (later values win).
 | `--prompt TEXT` / `--prompt-file F` | The prompt, as text or as a file of token ids. |
 | `--gen N` | Tokens to decode. |
 | `--replay-file F` | Feed these token ids instead of sampling (teacher forcing); with `--ppl`, report their NLL. |
-| `--ppl` | Replay NLL per token (`QWFN_PPL_VERBOSE=1` prints each). |
+| `--ppl` | Replay NLL per token (`FTI_PPL_VERBOSE=1` prints each). |
 | `--save-replay F` | Save the generated ids (for a later `--replay-file`, or to compare runs). |
 | `--io-threads N` / `--io-uring` | Expert reads on N worker threads (default 16) / through io_uring instead. |
 | `--no-reuse` | Rebuild the layer graphs every token instead of replaying them. |
@@ -104,137 +104,137 @@ Extra arguments are appended to the server's command line (later values win).
 | `--prefill-cpu` / `--prefill-gpu` | Prefill MoE on the CPU / GPU (default GPU). |
 | `--cold F` | A second, colder expert file as an extra tier. |
 | `--pair-test`, `--multi-test K` | Decode the replay 2 / K tokens per step (verify-step correctness). |
-| `--rollback-test` | Feed a wrong draft (`QWFN_RB_AT`, `QWFN_RB_WRONG`) and check the rollback. |
+| `--rollback-test` | Feed a wrong draft (`FTI_RB_AT`, `FTI_RB_WRONG`) and check the rollback. |
 | `--ckpt-test F` | Checkpoint, run another prompt (F), restore, and check the restored sequence matches. |
 
-## 4. Engine environment variables (`QWFN_*`)
+## 4. Engine environment variables (`FTI_*`)
 
 ### Production configuration
 
 | Variable | Values | B70 | What it does |
 |---|---|---|---|
-| `QWFN_GGML_BACKENDS` | dir | set | Where the ggml backend modules are (overrides the built-in path). |
-| `QWFN_REQUIRE_GPU` | 1 | 1 | Fail instead of silently running on the CPU when no GPU backend loads. |
-| `QWFN_VOCAB_MODEL` | GGUF path | stock shard | Take the tokenizer from another GGUF of the same model (overlay heads carry none). |
-| `QWFN_LOCK_HOST` | 1 / 0 | 1 | Lock host buffers (RAM tier, prefill staging) and register them with the driver. Needs the memlock limit raised. |
-| `QWFN_DEV_MASK` | 1 | 1 | Build the prefill attention mask on the device. |
-| `QWFN_QSA_PACK` | 1 | 1 | Pack the QSA block tables into one upload per chunk. |
-| `QWFN_Q2_SOA` | 1 | 1 | VRAM tier's q2_0 experts in the SOA layout (needs ggml-sycl patch 09). |
-| `QWFN_IQ4_SOA` | 1 | 1 | VRAM tier's iq4_nl experts in the SOA layout (patch 17). |
-| `QWFN_Q8_SOA` | 1 | 1 | VRAM tier's q8_0 experts in the SOA layout, read by patch 31's one-token MoE matvec (overlay v4's five Q8_0 expert-down layers: 2.15 -> 0.77 ms per verify step). |
-| `QWFN_PREDICT_CUR2` | 1 | 1 | Predict layer L+1's routing from this layer's FFN-mix input through L+1's router (cheaper, as accurate). |
-| `QWFN_RAM_EXCLUSIVE` | 1 | set by the deployment | Exclusive expert tiers: RAM holds what VRAM does not; a promotion reads the VRAM victim back into RAM. |
-| `QWFN_LEND_RESTORE` | 1 | 1 | After a streamed prompt (or an image's projector staging), read back the VRAM experts of the layers the prefill borrowed, hottest first, before the next decode. Without it, exclusive tiers leave those experts on disk and the reply refills them through misses. |
-| `QWFN_LEND_RESTORE_MS` | ms | 3000 | The restore's time budget. |
-| `QWFN_LEND_RESTORE_BATCH` | 1-64 | 32 | Experts per batched read in the restore. |
-| `QWFN_PF_VRAM` | 1 | 1 | A streamed prefill takes the experts the VRAM tier holds from the tier (a device copy; ggml-sycl patch 30 converts the SOA layouts back) instead of reading them from disk and uploading them. Exact; device staging only. |
-| `QWFN_PROMOTE_D2D` | 1 | on | Exclusive tiers: a promotion's victim is copied device-to-device into a 16-entry staging ring on the compute queue (before the upload overwrites its slot) and read back to its RAM slot on a side queue (patches 33 + 35), landing one layer later; placement is identical to off. The settle falls from ~2.8 to ~1.7 ms per token; wall clock ~1.5% at best. |
-| `QWFN_WARM_COUNTS` | FILE | on | Warm start: the per-expert use counts are saved to FILE at shutdown and every ~65K fetches (atomic rename) and, at the next start, loaded; the engine then reads each layer's hottest experts into the VRAM tier and the RAM tier before the first request (bounded by `QWFN_WARM_START_S`, default 25 s; ~9 s). A missing or mismatched file is ignored. The launcher keeps one file per model under `~/.cache/qwfnfer/`. First 500 tokens after a start: 16 -> 27 tok/s. |
-| `QWFN_TIER_CHECK` | 1 | | Diagnostic: every VRAM-resident expert read back and compared with the file (after the warm start and at shutdown). |
-| `QWFN_MTP_EXPERTS_VRAM` | 1 | with MTP | The draft head's experts on the device (else in host memory, computed on the CPU). |
-| `QWFN_MTP_DRAFT_VOCAB` | file | with MTP | Token ids the head may draft (a smaller LM head for the draft). |
-| `QWFN_NO_SPEC_L0` | 1 | with MTP | No layer-0 prefetch pass ahead of each step. |
-| `QWFN_MTP_SHARED_CELLS` | 1 | with MTP | The draft head attends over the cells the trunk's last attention layer selected for the same position (QSA), with that layer's mask, instead of densely over its whole cache. Drafts only; positions the last decode step did not cover stay dense. |
-| `QWFN_MTP_SHARED_CHAIN` | 1 / 0 | (1) | Chained drafts (`--mtp-drafts >= 2`) attend over the trunk's selected cells of the last committed position plus their own rows (host-built mask); 0 = dense. On by default with `QWFN_MTP_SHARED_CELLS`. |
+| `FTI_GGML_BACKENDS` | dir | set | Where the ggml backend modules are (overrides the built-in path). |
+| `FTI_REQUIRE_GPU` | 1 | 1 | Fail instead of silently running on the CPU when no GPU backend loads. |
+| `FTI_VOCAB_MODEL` | GGUF path | stock shard | Take the tokenizer from another GGUF of the same model (overlay heads carry none). |
+| `FTI_LOCK_HOST` | 1 / 0 | 1 | Lock host buffers (RAM tier, prefill staging) and register them with the driver. Needs the memlock limit raised. |
+| `FTI_DEV_MASK` | 1 | 1 | Build the prefill attention mask on the device. |
+| `FTI_QSA_PACK` | 1 | 1 | Pack the QSA block tables into one upload per chunk. |
+| `FTI_Q2_SOA` | 1 | 1 | VRAM tier's q2_0 experts in the SOA layout (needs ggml-sycl patch 09). |
+| `FTI_IQ4_SOA` | 1 | 1 | VRAM tier's iq4_nl experts in the SOA layout (patch 17). |
+| `FTI_Q8_SOA` | 1 | 1 | VRAM tier's q8_0 experts in the SOA layout, read by patch 31's one-token MoE matvec (overlay v4's five Q8_0 expert-down layers: 2.15 -> 0.77 ms per verify step). |
+| `FTI_PREDICT_CUR2` | 1 | 1 | Predict layer L+1's routing from this layer's FFN-mix input through L+1's router (cheaper, as accurate). |
+| `FTI_RAM_EXCLUSIVE` | 1 | set by the deployment | Exclusive expert tiers: RAM holds what VRAM does not; a promotion reads the VRAM victim back into RAM. |
+| `FTI_LEND_RESTORE` | 1 | 1 | After a streamed prompt (or an image's projector staging), read back the VRAM experts of the layers the prefill borrowed, hottest first, before the next decode. Without it, exclusive tiers leave those experts on disk and the reply refills them through misses. |
+| `FTI_LEND_RESTORE_MS` | ms | 3000 | The restore's time budget. |
+| `FTI_LEND_RESTORE_BATCH` | 1-64 | 32 | Experts per batched read in the restore. |
+| `FTI_PF_VRAM` | 1 | 1 | A streamed prefill takes the experts the VRAM tier holds from the tier (a device copy; ggml-sycl patch 30 converts the SOA layouts back) instead of reading them from disk and uploading them. Exact; device staging only. |
+| `FTI_PROMOTE_D2D` | 1 | on | Exclusive tiers: a promotion's victim is copied device-to-device into a 16-entry staging ring on the compute queue (before the upload overwrites its slot) and read back to its RAM slot on a side queue (patches 33 + 35), landing one layer later; placement is identical to off. The settle falls from ~2.8 to ~1.7 ms per token; wall clock ~1.5% at best. |
+| `FTI_WARM_COUNTS` | FILE | on | Warm start: the per-expert use counts are saved to FILE at shutdown and every ~65K fetches (atomic rename) and, at the next start, loaded; the engine then reads each layer's hottest experts into the VRAM tier and the RAM tier before the first request (bounded by `FTI_WARM_START_S`, default 25 s; ~9 s). A missing or mismatched file is ignored. The launcher keeps one file per model under `~/.cache/ftinfer/`. First 500 tokens after a start: 16 -> 27 tok/s. |
+| `FTI_TIER_CHECK` | 1 | | Diagnostic: every VRAM-resident expert read back and compared with the file (after the warm start and at shutdown). |
+| `FTI_MTP_EXPERTS_VRAM` | 1 | with MTP | The draft head's experts on the device (else in host memory, computed on the CPU). |
+| `FTI_MTP_DRAFT_VOCAB` | file | with MTP | Token ids the head may draft (a smaller LM head for the draft). |
+| `FTI_NO_SPEC_L0` | 1 | with MTP | No layer-0 prefetch pass ahead of each step. |
+| `FTI_MTP_SHARED_CELLS` | 1 | with MTP | The draft head attends over the cells the trunk's last attention layer selected for the same position (QSA), with that layer's mask, instead of densely over its whole cache. Drafts only; positions the last decode step did not cover stay dense. |
+| `FTI_MTP_SHARED_CHAIN` | 1 / 0 | (1) | Chained drafts (`--mtp-drafts >= 2`) attend over the trunk's selected cells of the last committed position plus their own rows (host-built mask); 0 = dense. On by default with `FTI_MTP_SHARED_CELLS`. |
 
 ### Drafting and prompt lookup (server)
 
 | Variable | Default | What it does |
 |---|---|---|
-| `QWFN_DRAFT_COST` | 0.7 | Cost of one extra verify position relative to a one-token step, in the draft-length model. |
-| `QWFN_MTP_MIN_P` | 0 (off) | Confidence gate: draft only while the head's own probability is at least this. |
-| `QWFN_MTP_MIN_P2` | 0 (off) | With `--mtp-drafts >= 2`: a 2nd/3rd draft only while the head's probability is at least this (the first draft keeps `QWFN_MTP_MIN_P`). Not recommended: 2 drafts are slower than 1 on the B70 ([`RUNNING.md`](RUNNING.md)). |
-| `QWFN_MTP_ARGMAX_DRAFT` | off | At temperature > 0, draft the head's argmax instead of sampling it (A/B). |
-| `QWFN_LOOKUP_ENTER` | 12 | Prompt lookup: match length that switches a step into the lookup window. |
-| `QWFN_LOOKUP_PATIENCE` | 2 | Steps the lookup window may not pay before switching back. |
-| `QWFN_LOOKUP_MARGIN` | 0.15 | How much faster (tokens/ms) the lookup window must be to switch in. |
-| `QWFN_LOOKUP_FORCE` | off | Always take lookup steps (measurement). |
-| `QWFN_LOOKUP_DEBUG` | off | Log the lookup policy after each request. |
+| `FTI_DRAFT_COST` | 0.7 | Cost of one extra verify position relative to a one-token step, in the draft-length model. |
+| `FTI_MTP_MIN_P` | 0 (off) | Confidence gate: draft only while the head's own probability is at least this. |
+| `FTI_MTP_MIN_P2` | 0 (off) | With `--mtp-drafts >= 2`: a 2nd/3rd draft only while the head's probability is at least this (the first draft keeps `FTI_MTP_MIN_P`). Not recommended: 2 drafts are slower than 1 on the B70 ([`RUNNING.md`](RUNNING.md)). |
+| `FTI_MTP_ARGMAX_DRAFT` | off | At temperature > 0, draft the head's argmax instead of sampling it (A/B). |
+| `FTI_LOOKUP_ENTER` | 12 | Prompt lookup: match length that switches a step into the lookup window. |
+| `FTI_LOOKUP_PATIENCE` | 2 | Steps the lookup window may not pay before switching back. |
+| `FTI_LOOKUP_MARGIN` | 0.15 | How much faster (tokens/ms) the lookup window must be to switch in. |
+| `FTI_LOOKUP_FORCE` | off | Always take lookup steps (measurement). |
+| `FTI_LOOKUP_DEBUG` | off | Log the lookup policy after each request. |
 
 ### Time sharing (server, `--timeshare`)
 
 | Variable | What it does |
 |---|---|
-| `QWFN_TS_ROUNDTRIP=S` | Test switch: every S seconds, at a yield point, checkpoint and restore the request's own sequence (the path a park takes), with nothing else running. On a fresh server the reply must not change: an exactness test of park/resume. |
+| `FTI_TS_ROUNDTRIP=S` | Test switch: every S seconds, at a yield point, checkpoint and restore the request's own sequence (the path a park takes), with nothing else running. On a fresh server the reply must not change: an exactness test of park/resume. |
 
 ### Expert cache, IO and memory (A/B and tuning)
 
 | Variable | What it does |
 |---|---|
-| `QWFN_SYNC_PROMOTE` | Expert promotions to VRAM complete synchronously (default: asynchronous). |
-| `QWFN_VRAM_LRU` | VRAM tier replacement by pure recency (default: frequency with staleness). |
-| `QWFN_LATE_NARROW` | The late fold of experts promoted mid-step sized to the promotion budget (`promote_per_layer` rows per position) instead of the full width (on in the launcher). |
-| `QWFN_PREFETCH_EARLY` | Submit the next layer's speculative reads before this layer's demand reads land (default: after). |
-| `QWFN_PREDICT_SHARED` / `QWFN_PREDICT_PLAIN` | Predict routing from the residual with the shared expert / the bare residual (A/B). |
-| `QWFN_READ_SPLIT=k` | Issue every expert read as k pieces (1-8). |
-| `QWFN_DIO_512` | 512-byte direct-IO alignment instead of the page. |
-| `QWFN_SEPARATE_STAGING` | Prefill staging in its own VRAM instead of lent from the expert tier. |
-| `QWFN_SWEEP_FILE_ONLY` | The prefill sweep reads every expert from the file, not from the RAM tier. |
-| `QWFN_PAGEABLE_ARENA` / `QWFN_PREFILL_PAGEABLE` | RAM tier / prefill staging in pageable instead of pinned memory. |
-| `QWFN_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
-| `QWFN_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
-| `QWFN_GRAPH_STASH` / `QWFN_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB). |
+| `FTI_SYNC_PROMOTE` | Expert promotions to VRAM complete synchronously (default: asynchronous). |
+| `FTI_VRAM_LRU` | VRAM tier replacement by pure recency (default: frequency with staleness). |
+| `FTI_LATE_NARROW` | The late fold of experts promoted mid-step sized to the promotion budget (`promote_per_layer` rows per position) instead of the full width (on in the launcher). |
+| `FTI_PREFETCH_EARLY` | Submit the next layer's speculative reads before this layer's demand reads land (default: after). |
+| `FTI_PREDICT_SHARED` / `FTI_PREDICT_PLAIN` | Predict routing from the residual with the shared expert / the bare residual (A/B). |
+| `FTI_READ_SPLIT=k` | Issue every expert read as k pieces (1-8). |
+| `FTI_DIO_512` | 512-byte direct-IO alignment instead of the page. |
+| `FTI_SEPARATE_STAGING` | Prefill staging in its own VRAM instead of lent from the expert tier. |
+| `FTI_SWEEP_FILE_ONLY` | The prefill sweep reads every expert from the file, not from the RAM tier. |
+| `FTI_PAGEABLE_ARENA` / `FTI_PREFILL_PAGEABLE` | RAM tier / prefill staging in pageable instead of pinned memory. |
+| `FTI_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
+| `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
+| `FTI_GRAPH_STASH` / `FTI_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB). |
 
 ### Decode and prefill graph (A/B against older paths)
 
 | Variable | What it restores |
 |---|---|
-| `QWFN_LEGACY_MOE` | The per-expert MoE path (instead of `mul_mat_id`). |
-| `QWFN_MOE_SEPARATE` | VRAM experts as a separate graph instead of inside each layer's graph. |
-| `QWFN_LEGACY_PREFILL` | The per-ubatch expert sweep instead of layer-major passes. |
-| `QWFN_LEGACY_PREFILL_MOE` | The grouped prefill MoE instead of `mul_mat_id` on the device. |
-| `QWFN_LEGACY_QSA_DECODE` | The older one-token sparse attention graph. |
-| `QWFN_LEGACY_UPLOAD` | Prefill expert uploads on the default stream. |
-| `QWFN_PACK_MULTI` | The readback pack for up to 4 positions (MTP verify steps) too; default one-token steps only (on in the launcher). |
-| `QWFN_HC_PRE_OP` | The hyper-connection mixer's sigmoid gate and stream mean as ggml's `DSV4_HC_PRE` (llama.cpp's own op, one kernel at every step width) instead of sigmoid, multiply and the mean (on in the launcher; replaces ggml-sycl patch 14's mean fusion). |
-| `QWFN_LIGHTNING_IDX=1\|2` | The sparse-attention indexer's block scores (relu per head, summed, plus the block bias) as ggml's `LIGHTNING_INDEXER` instead of a matmul and a head sum: no [blocks, heads, T] score tensor; the bias goes in as an F16 mask (+-1e9 become +-inf, the selection is unchanged) 1: decode and verify steps (on in the launcher: -21 us per attention layer graph, fewer launches); 2: prompt chunks too (slower there, +4-5 s on a 38K prompt, so prompts keep patch 16's head sum). |
-| `QWFN_MMV_ADJACENT` | A 2-4-position step's (the MTP verify) q8_0 projections of one input -- the DeltaNet's qkv and gate, the attention's q, k and v -- added to the graph next to each other, so `GGML_SYCL_FUSE_MULTI_MMV` can run each group as one launch. The same ops in another order (on in the launcher). |
-| `QWFN_LEND_FIT` / `QWFN_LEND_FIT_MARGIN_MB=N` | A streamed prompt pass lends the expert tier only what it needs: the work set sized to the pass's tokens and the lent VRAM taken per layer (the last layers first) until it covers the staging, the arenas and N MB (default 256); the other layers keep their VRAM experts through the prompt. |
-| `QWFN_VISION_LEND_MB=N` | Server, `--vision-gpu`: an image encode first borrows N MB (default 3072; 0 = off) from the expert tier (the tower's weights are staged onto the device per image, ~0.9 GB, plus its activations) (per layer with `QWFN_LEND_FIT`), as the image prompt's prefill does anyway: after a long conversation the decode graphs hold the free VRAM. |
-| `QWFN_LEND_LOG` | One line per streamed pass: device free memory at its end (as the SYCL runtime reports it, which can overstate it: 2 GB+ reported with 0.68 GB free per the driver), VRAM lent, and the work set / MoE / shared arena sizes. |
-| `QWFN_NO_FUSE` | No graph-level GPU fusions. |
-| `QWFN_NO_INPLACE` | No in-place writes of layer outputs. |
-| `QWFN_NO_PACK` | No packed readback of routing results. |
-| `QWFN_UPLOAD_SKIP` | Skip uploading zero partials when the device already holds zeros (on in the launcher). |
-| `QWFN_NO_INJECT_FOLD` / `QWFN_DOWN_FOLD` | Do not fold the hyper-connection inject scale into the weights at load (upstream's fold) / fold the down scales too (ours, on in the launcher). |
-| `QWFN_FORCE_BATCHED` | Run one-token steps through the batched path (unit test of its permutation). |
+| `FTI_LEGACY_MOE` | The per-expert MoE path (instead of `mul_mat_id`). |
+| `FTI_MOE_SEPARATE` | VRAM experts as a separate graph instead of inside each layer's graph. |
+| `FTI_LEGACY_PREFILL` | The per-ubatch expert sweep instead of layer-major passes. |
+| `FTI_LEGACY_PREFILL_MOE` | The grouped prefill MoE instead of `mul_mat_id` on the device. |
+| `FTI_LEGACY_QSA_DECODE` | The older one-token sparse attention graph. |
+| `FTI_LEGACY_UPLOAD` | Prefill expert uploads on the default stream. |
+| `FTI_PACK_MULTI` | The readback pack for up to 4 positions (MTP verify steps) too; default one-token steps only (on in the launcher). |
+| `FTI_HC_PRE_OP` | The hyper-connection mixer's sigmoid gate and stream mean as ggml's `DSV4_HC_PRE` (llama.cpp's own op, one kernel at every step width) instead of sigmoid, multiply and the mean (on in the launcher; replaces ggml-sycl patch 14's mean fusion). |
+| `FTI_LIGHTNING_IDX=1\|2` | The sparse-attention indexer's block scores (relu per head, summed, plus the block bias) as ggml's `LIGHTNING_INDEXER` instead of a matmul and a head sum: no [blocks, heads, T] score tensor; the bias goes in as an F16 mask (+-1e9 become +-inf, the selection is unchanged) 1: decode and verify steps (on in the launcher: -21 us per attention layer graph, fewer launches); 2: prompt chunks too (slower there, +4-5 s on a 38K prompt, so prompts keep patch 16's head sum). |
+| `FTI_MMV_ADJACENT` | A 2-4-position step's (the MTP verify) q8_0 projections of one input -- the DeltaNet's qkv and gate, the attention's q, k and v -- added to the graph next to each other, so `GGML_SYCL_FUSE_MULTI_MMV` can run each group as one launch. The same ops in another order (on in the launcher). |
+| `FTI_LEND_FIT` / `FTI_LEND_FIT_MARGIN_MB=N` | A streamed prompt pass lends the expert tier only what it needs: the work set sized to the pass's tokens and the lent VRAM taken per layer (the last layers first) until it covers the staging, the arenas and N MB (default 256); the other layers keep their VRAM experts through the prompt. |
+| `FTI_VISION_LEND_MB=N` | Server, `--vision-gpu`: an image encode first borrows N MB (default 3072; 0 = off) from the expert tier (the tower's weights are staged onto the device per image, ~0.9 GB, plus its activations) (per layer with `FTI_LEND_FIT`), as the image prompt's prefill does anyway: after a long conversation the decode graphs hold the free VRAM. |
+| `FTI_LEND_LOG` | One line per streamed pass: device free memory at its end (as the SYCL runtime reports it, which can overstate it: 2 GB+ reported with 0.68 GB free per the driver), VRAM lent, and the work set / MoE / shared arena sizes. |
+| `FTI_NO_FUSE` | No graph-level GPU fusions. |
+| `FTI_NO_INPLACE` | No in-place writes of layer outputs. |
+| `FTI_NO_PACK` | No packed readback of routing results. |
+| `FTI_UPLOAD_SKIP` | Skip uploading zero partials when the device already holds zeros (on in the launcher). |
+| `FTI_NO_INJECT_FOLD` / `FTI_DOWN_FOLD` | Do not fold the hyper-connection inject scale into the weights at load (upstream's fold) / fold the down scales too (ours, on in the launcher). |
+| `FTI_FORCE_BATCHED` | Run one-token steps through the batched path (unit test of its permutation). |
 
 ### Diagnostics
 
 | Variable | What it does |
 |---|---|
-| `QWFN_CHECK_MOE` | Run the `mul_mat_id` MoE and the per-expert path on the same inputs and report differing values. |
-| `QWFN_CHECK_STRIDE` | Verify the expert-slice stride assumption of the prefill reader. |
-| `QWFN_VERIFY_UPLOAD` | Byte-compare every uploaded prefill expert slice with the file. |
-| `QWFN_SWAP_CHECK` | Compare every exclusive-tier read-back with the file. |
-| `QWFN_NAN_CHECK` | Report where a non-finite value first appears in decode. |
-| `QWFN_COLD_DEBUG` | Cold-tier offsets and which expert makes a partial non-finite. |
-| `QWFN_REVERSE_GROUPS` | Reverse the prefill expert-group order (isolates an order-dependent bug). |
-| `QWFN_TRACE_PREFILL` | Per-layer statistics of the prefill activations. |
-| `QWFN_ROUTE_DUMP=dir` (`QWFN_ROUTE_STRIDE=k`) / `QWFN_ROUTE_DUMP_DECODE=dir` | Dump prefill routing (every k-th token) / decode routing. |
-| `QWFN_GRAPH_STATS=1\|2` | Op histogram of the first layer graphs (2: the op sequence). |
-| `QWFN_PF_PROFILE=layer` | Per-node timing of one layer's first prefill chunk graph. |
-| `QWFN_PROFILE_MIN_US=N` | Smallest node delta the profilers print (default 8 us). |
-| `QWFN_VRAM_AUDIT` | Every device buffer the engine holds after init. |
-| `QWFN_HASH_PREFILL=1\|2\|3` (`QWFN_HASH_LAYER=L`) | Run-to-run determinism: 1 hashes each prefill layer's intermediates and the logits; 2 hashes every node of layer 0's first chunk and reruns it in-process, then exits; 3 hashes every node of every chunk of layer L, then exits (compare two processes). |
+| `FTI_CHECK_MOE` | Run the `mul_mat_id` MoE and the per-expert path on the same inputs and report differing values. |
+| `FTI_CHECK_STRIDE` | Verify the expert-slice stride assumption of the prefill reader. |
+| `FTI_VERIFY_UPLOAD` | Byte-compare every uploaded prefill expert slice with the file. |
+| `FTI_SWAP_CHECK` | Compare every exclusive-tier read-back with the file. |
+| `FTI_NAN_CHECK` | Report where a non-finite value first appears in decode. |
+| `FTI_COLD_DEBUG` | Cold-tier offsets and which expert makes a partial non-finite. |
+| `FTI_REVERSE_GROUPS` | Reverse the prefill expert-group order (isolates an order-dependent bug). |
+| `FTI_TRACE_PREFILL` | Per-layer statistics of the prefill activations. |
+| `FTI_ROUTE_DUMP=dir` (`FTI_ROUTE_STRIDE=k`) / `FTI_ROUTE_DUMP_DECODE=dir` | Dump prefill routing (every k-th token) / decode routing. |
+| `FTI_GRAPH_STATS=1\|2` | Op histogram of the first layer graphs (2: the op sequence). |
+| `FTI_PF_PROFILE=layer` | Per-node timing of one layer's first prefill chunk graph. |
+| `FTI_PROFILE_MIN_US=N` | Smallest node delta the profilers print (default 8 us). |
+| `FTI_VRAM_AUDIT` | Every device buffer the engine holds after init. |
+| `FTI_HASH_PREFILL=1\|2\|3` (`FTI_HASH_LAYER=L`) | Run-to-run determinism: 1 hashes each prefill layer's intermediates and the logits; 2 hashes every node of layer 0's first chunk and reruns it in-process, then exits; 3 hashes every node of every chunk of layer L, then exits (compare two processes). |
 
 ### Test tools only
 
 | Variable | Tool | What it does |
 |---|---|---|
-| `QWFN_PPL_VERBOSE` | qwfn-gen | Print each replayed token's NLL. |
-| `QWFN_HASH_DECODE` | qwfn-gen | With `--replay-file --ppl`: an FNV-1a hash of every scored position's logits, in order. Two runs agree exactly when every logit of every position does: how a kernel change that claims to be exact is checked (freeze the VRAM tier with `--promote 0`, or keep promotions on: replays are deterministic). |
-| `QWFN_LOGITS_SAVE=FILE`, `QWFN_LOGITS_CMP=FILE` | qwfn-gen | Write every scored position's logits to FILE, or compare a run with a saved one: positions identical, top-1 agreement, KL(saved \|\| this), the scored token's log-probability change, the largest logit change. For changes that are not bit-identical (how far they drift). About 1 MB per position. |
-| `QWFN_SEGMENTS=N` | qwfn-gen | Rates and tier shares per N decoded tokens. |
-| `QWFN_PROFILE_LAYERS=list\|all` | qwfn-gen | Per-node timing of those layers' cached decode graphs. |
-| `QWFN_IO_PROFILE` | qwfn-gen | Where decode waits for reads, per layer. |
-| `QWFN_MTP_NOVERIFY` | qwfn-gen | Load the head but decode without it. |
-| `QWFN_MTP_DRAFT2_TEST` | qwfn-gen | Score a second draft after each draft. |
-| `QWFN_RB_AT=k`, `QWFN_RB_WRONG=d` | qwfn-gen | `--rollback-test`: which draft is wrong, and by how much its id is shifted. |
-| `QWFN_CKPT_BREAK=ov\|state` | qwfn-gen | `--ckpt-test` negative controls (the check must fail). |
-| `QWFN_DUMP`, `QWFN_PROBE_LAYER` | qwfn-logits | Dump intermediate tensors (llama.cpp names) / which layer. |
-| `QWFN_LOOKUP_*`, `QWFN_SIM_HEAD_P` | qwfn-lookup-test | Policy parameters; simulated head acceptance (default 0.80). |
-| `QWFN_VISION_FA=0\|1`, `QWFN_VISION_WTYPE=f16\|bf16\|q8_0` | vision | Projector attention and weight type (experiments). |
+| `FTI_PPL_VERBOSE` | fti-gen | Print each replayed token's NLL. |
+| `FTI_HASH_DECODE` | fti-gen | With `--replay-file --ppl`: an FNV-1a hash of every scored position's logits, in order. Two runs agree exactly when every logit of every position does: how a kernel change that claims to be exact is checked (freeze the VRAM tier with `--promote 0`, or keep promotions on: replays are deterministic). |
+| `FTI_LOGITS_SAVE=FILE`, `FTI_LOGITS_CMP=FILE` | fti-gen | Write every scored position's logits to FILE, or compare a run with a saved one: positions identical, top-1 agreement, KL(saved \|\| this), the scored token's log-probability change, the largest logit change. For changes that are not bit-identical (how far they drift). About 1 MB per position. |
+| `FTI_SEGMENTS=N` | fti-gen | Rates and tier shares per N decoded tokens. |
+| `FTI_PROFILE_LAYERS=list\|all` | fti-gen | Per-node timing of those layers' cached decode graphs. |
+| `FTI_IO_PROFILE` | fti-gen | Where decode waits for reads, per layer. |
+| `FTI_MTP_NOVERIFY` | fti-gen | Load the head but decode without it. |
+| `FTI_MTP_DRAFT2_TEST` | fti-gen | Score a second draft after each draft. |
+| `FTI_RB_AT=k`, `FTI_RB_WRONG=d` | fti-gen | `--rollback-test`: which draft is wrong, and by how much its id is shifted. |
+| `FTI_CKPT_BREAK=ov\|state` | fti-gen | `--ckpt-test` negative controls (the check must fail). |
+| `FTI_DUMP`, `FTI_PROBE_LAYER` | fti-logits | Dump intermediate tensors (llama.cpp names) / which layer. |
+| `FTI_LOOKUP_*`, `FTI_SIM_HEAD_P` | fti-lookup-test | Policy parameters; simulated head acceptance (default 0.80). |
+| `FTI_VISION_FA=0\|1`, `FTI_VISION_WTYPE=f16\|bf16\|q8_0` | vision | Projector attention and weight type (experiments). |
 
 ## 5. Patched ggml-sycl switches (`GGML_SYCL_*`, `patches/ggml-sycl/`)
 
@@ -268,11 +268,11 @@ Off unless set; details per patch in [B70-SYCL.md](B70-SYCL.md).
 | `GGML_SYCL_DNNL_DETERMINISTIC=1` | 26 | 1 | oneDNN matmuls in deterministic mode (no split-K atomic accumulation): the same bits every run. |
 | `GGML_SYCL_TOPK_DETERMINISTIC=1` | 27 | 1 | Radix top-k emits in column order, ties to the lowest index, no atomics (the QSA indexer's block selection reproducible). With 26: bit-identical runs. |
 | `GGML_SYCL_Q8W_NCOLS=1` | 28 | 1 | 2-4-column Q8_0 matvecs (the MTP verify step) through patch 18's wide kernel, each weight block loaded once for all columns; needs `GGML_SYCL_Q8W`. A column's result equals the one-column kernel's. |
-| (no switch) | 30 | | CPY from Q2_0_SOA / IQ4_NL_SOA to the canonical blocks (used by `QWFN_PF_VRAM`). Patch 29 was tried and is not in the series. |
+| (no switch) | 30 | | CPY from Q2_0_SOA / IQ4_NL_SOA to the canonical blocks (used by `FTI_PF_VRAM`). Patch 29 was tried and is not in the series. |
 | (no switch) | 31 | | Q8_0_SOA: the type, its conversions, dequantize and CPY, and the one-token MoE matvec (8 lanes per row for the 20-block expert-down rows: the widest with no idle lane). |
 | `GGML_SYCL_Q2_LPR=16\|8\|4` | 32 | 8 | Lanes per row of the one-token q2_0 MoE kernels (gate/up + SwiGLU fused, and the wide matvec); 8 on 40-block rows: -9% against 16. |
-| (no switch) | 33 | | `ggml_backend_sycl_init_side_queue`: a backend on its own in-order queue of the device (the side queue `QWFN_PROMOTE_D2D` reads back on). |
-| (no switch) | 35 | | `ggml_backend_sycl_copy_d2d_async`: a device-to-device copy queued on a backend's stream (for `QWFN_PROMOTE_D2D`). |
+| (no switch) | 33 | | `ggml_backend_sycl_init_side_queue`: a backend on its own in-order queue of the device (the side queue `FTI_PROMOTE_D2D` reads back on). |
+| (no switch) | 35 | | `ggml_backend_sycl_copy_d2d_async`: a device-to-device copy queued on a backend's stream (for `FTI_PROMOTE_D2D`). |
 | `GGML_SYCL_FUSE_SCALE_SILU=1` | 37 | 1 | A SCALE and the SILU that reads it (the hyper-connection mixers) as one kernel. |
 | `GGML_SYCL_FUSE_GATE_BCAST=1` | 37 | 1 | A sigmoid/silu/softplus of a [1, rows] gate and the MUL that broadcasts it (the shared expert's gate) as one kernel. |
 | `GGML_SYCL_FUSE_ROUTE_GATHER=1` | 37 | 1 | The in-graph MoE's lookups: the routed ids' CONT with the slot-table gather, and the mask gather with the gate-weight MUL, as one kernel each. |
@@ -281,7 +281,7 @@ Off unless set; details per patch in [B70-SYCL.md](B70-SYCL.md).
 | `GGML_SYCL_FUSE_CONV_T=1\|2` | 38 | 1 | The DeltaNet conv of a 2-4-position step (the MTP verify): concat with the state, the new state and rollback copies, conv and SiLU. 1 = one kernel, the sum written as the stock kernel's 4-tap unrolled loop (bit-identical); 2 = the concat and its copies only, the stock conv + SiLU kernel after it (exact by construction, one launch more: the fallback if a compiler update changes mode 1's rounding). |
 | `GGML_SYCL_FUSE_POOL=1` | 38 | 1 | The sparse-attention indexer's mean pool (the CONTs of its strided slices, their ADDs and the SCALE) as one kernel. |
 | `GGML_SYCL_FUSE_MASK=1` | 38 | 1 | The cell mask (SUB of n_past, SCALE, STEP, SCALE, CPY to f16) as one kernel, one work-group: every read before any write, since its output may reuse the cell positions' memory. Up to 16,384 cells x positions. |
-| `GGML_SYCL_FUSE_MULTI_MMV=1` | 39 | 1 | Two or three Q8_0 matvecs of 2-4 columns that read the same input and run one after the other (the engine's `QWFN_MMV_ADJACENT` puts them there) as one launch of patch 28's kernel: the input quantized once, each row computed as the separate launch computes it (bit-identical). |
+| `GGML_SYCL_FUSE_MULTI_MMV=1` | 39 | 1 | Two or three Q8_0 matvecs of 2-4 columns that read the same input and run one after the other (the engine's `FTI_MMV_ADJACENT` puts them there) as one launch of patch 28's kernel: the input quantized once, each row computed as the separate launch computes it (bit-identical). |
 | `GGML_SYCL_MMID_SOA_T=1` | 40 | 1 | With `GGML_SYCL_MMID_SMALL_T`: a MUL_MAT_ID of 2-4 tokens over Q8_0_SOA / IQ4_NL_SOA experts (the MoE down projections, the late fold) as one quantization of every token's rows and one launch, instead of both per token. Each row computed as the one-token kernel computes it (bit-identical). |
 | `GGML_SYCL_FUSE_MULTI_MMV_GLU=1` | 40 | 1 | With `GGML_SYCL_FUSE_MULTI_MMV`: when the two merged matvecs are a SWIGLU's gate and up (the shared expert) and only it reads them, the same launch writes silu(gate) * up; the two products never reach memory (bit-identical). |
 | `GGML_SYCL_LIDX_DECODE=1` | 40 | 1 | The sparse-attention indexer (LIGHTNING_INDEXER) at 1-4 queries with f16 keys: one sub-group per key row for every query (the row read once instead of once per query), 32-bit indexing; each score computed as the stock kernel computes it (bit-identical). 15,000 blocks x 2 queries: 63 -> 43 us. |

@@ -1,8 +1,8 @@
 # Locked host memory for the RAM expert tier and prefill staging
 
 **Status: implemented and reviewed (`adversarial-review-locked-host-spec.md`, `-impl.md`), measured in GPU windows
-l1/l2/l3 on 2026-09-17: the mechanism works, no speed benefit shown, ~10-15% cost. Opt-in (`QWFN_LOCK_HOST=1`),
-off by default; not deployed.** Branch `prefix-cache`, on top of 9ea36fb (deployed release `qwfn-9ea36fb`).
+l1/l2/l3 on 2026-09-17: the mechanism works, no speed benefit shown, ~10-15% cost. Opt-in (`FTI_LOCK_HOST=1`),
+off by default; not deployed.** Branch `prefix-cache`, on top of 9ea36fb (deployed release `fti-9ea36fb`).
 
 ## Problem, as measured
 
@@ -10,7 +10,7 @@ The RAM expert tier (`expert_cache`, `--ram`) and the prefill streamer's host st
 ggml-sycl's host buffer type (`ggml_backend_dev_host_buffer_type`: SYCL `malloc_host`, Level Zero host memory). The
 engine treats them as pinned. On the B70's xe driver they are not locked pages:
 
-- `/proc/<pid>/fdinfo` for qwfn-server during a stall (2026-09-17): `drm-resident-system 15238 MiB`,
+- `/proc/<pid>/fdinfo` for fti-server during a stall (2026-09-17): `drm-resident-system 15238 MiB`,
   **`drm-purgeable-system 15238 MiB`**; host `Shmem` 13.7 GB, `Unevictable` 73 MB, `Mlocked` 0.8 MB.
 - Under host memory pressure the kernel reclaims those pages (zswap 2 GB, swap 9 GB at the time) and every expert read
   from the tier faults them back in. Memory PSI `full` reached 18-28%.
@@ -24,7 +24,7 @@ engine treats them as pinned. On the B70's xe driver they are not locked pages:
 with `VM_PFNMAP | VM_IO` (`/proc/<pid>/smaps`: `pf io`, `VmLck` 0 kB), which `mlock` skips silently; the pages behind
 them are the driver's backing store. (`adversarial-review-locked-host-spec.md`, issue #1.)
 
-Instead, with `QWFN_LOCK_HOST=1` (opt-in until validated):
+Instead, with `FTI_LOCK_HOST=1` (opt-in until validated):
 
 1. **Allocate** the expert arena and the prefill staging buffers as anonymous memory (`mmap`, page-aligned, so
    O_DIRECT reads still land in them), `madvise(MADV_HUGEPAGE)` for the arena.
@@ -72,9 +72,9 @@ GPU window when there is no traffic.
 - **The driver import may fail or copies may be slower** from registered anonymous memory than from the driver's own
   host allocation (a pageable arena once cost 220 -> 80 tok/s prefill); the no-pressure phase is designed to show it.
 
-## Measured (GPU windows l1, l2, l3, 2026-09-17, release `qwfn-lockhost-test` = 9ea36fb + this change)
+## Measured (GPU windows l1, l2, l3, 2026-09-17, release `fti-lockhost-test` = 9ea36fb + this change)
 
-**Mechanism - works as designed.** Startup 10 s either way; with `QWFN_LOCK_HOST=1` the process shows `VmLck`
+**Mechanism - works as designed.** Startup 10 s either way; with `FTI_LOCK_HOST=1` the process shows `VmLck`
 13.8 GB (11.93 GB tier + 2 x 1.42 GB staging), `/proc/meminfo` `Mlocked`/`Unevictable` the same, the driver reports
 0 GB purgeable, and all three blocks log "registered with the GPU driver". Without it the same 13.8 GB sits in
 `Shmem`, which the kernel reclaims. No errors, no xe faults in any window.
@@ -100,5 +100,5 @@ context, minutes of sustained pressure, swap 11 GB and zswap 4.9 GB saturated, a
 CPU with decode at 0.64 tok/s. A one-minute squeeze with free swap does not recreate that state.
 
 **Decision (2026-09-17):** keep opt-in and off. The cheap decisive test is live: next time an agent session degrades,
-restart with `QWFN_LOCK_HOST=1` and compare against the same session. (Later, with the prefill work of 2026-09-22,
+restart with `FTI_LOCK_HOST=1` and compare against the same session. (Later, with the prefill work of 2026-09-22,
 it measured +13% prefill at 89K and became part of the B70 configuration.)

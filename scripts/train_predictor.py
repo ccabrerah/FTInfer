@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train the learned routing predictor from an engine dump (QWFN_ROUTE_DUMP).
+"""Train the learned routing predictor from an engine dump (FTI_ROUTE_DUMP).
 
 Per layer L >= 1 the dump holds, for sampled prefill tokens, the router input the
 decode-time predictor sees (hc_mix_ffn of the residual entering L) and L's true

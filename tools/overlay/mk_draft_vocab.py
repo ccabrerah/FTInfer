@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mk_draft_vocab.py GGUF BASE.bin OUT.bin [ASCII_BELOW]: a draft vocabulary (int32 token ids) for QWFN_MTP_DRAFT_VOCAB =
+"""mk_draft_vocab.py GGUF BASE.bin OUT.bin [ASCII_BELOW]: a draft vocabulary (int32 token ids) for FTI_MTP_DRAFT_VOCAB =
 BASE (e.g. Strata's English+code subset) + every token holding a non-ASCII Latin character (or a byte-level piece of
 one) + the pure-ASCII tokens with an id below ASCII_BELOW (BPE ids follow merge order: lower = more frequent; default
 0 = none). All-ASCII-Latin would add ~100K tokens, most of the vocabulary. Characters counted as Latin: ASCII, Latin-1 Supplement and Latin Extended

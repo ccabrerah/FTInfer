@@ -5,7 +5,7 @@
 # tensor of a name across shards, so the replacements win.
 #   scripts/b70/build-overlay.sh GSQ_DIR OUT_DIR [v1|v2|v3|v4]  (default v2; v4 is the preferred config, README)
 # GSQ_DIR holds Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-0000{1,2}-of-00002.gguf; needs build/gguf-requant.
-# Run the server with QWFN_VOCAB_MODEL=GSQ_DIR/...-00001-of-00002.gguf (the tokenizer comes from the stock head).
+# Run the server with FTI_VOCAB_MODEL=GSQ_DIR/...-00001-of-00002.gguf (the tokenizer comes from the stock head).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 GSQ=$1; OUT=$2; VER=${3:-v2}

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Realistic-workload benchmark for qwfn-chat: real text through the tokenizer and
+# Realistic-workload benchmark for fti-chat: real text through the tokenizer and
 # chat template, thinking on where a user would have it on, attachments for the
 # mid/long prompts, and a multi-turn conversation. Prints the per-turn
 # "[prefill N tok X tok/s | generated N tok in T s (X tok/s)]" lines.
 #
-#   scripts/bench_real.sh [extra qwfn-chat flags...]
+#   scripts/bench_real.sh [extra fti-chat flags...]
 #
 # MODEL can be overridden in the environment.
 set -u
 cd "$(dirname "$0")/.."
 MODEL=${MODEL:-/home/apolog1ze/.cache/huggingface/hub/models--unsloth--Qwen3.8-Flash-Next-GGUF/snapshots/c8b5954a88c2775c546b92593eda40ea041d3176/UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf}
-CHAT=./build/qwfn-chat
+CHAT=./build/fti-chat
 COMMON=(--ram 12 "$@")
 
-run() {   # name, then qwfn-chat args
+run() {   # name, then fti-chat args
     local name=$1; shift
     echo "=================== $name ==================="
     local t0=$(date +%s.%N)
@@ -28,11 +28,11 @@ run "W1 short question, think xhigh, max 400" \
 
 # W2: a ~500-token prompt: a small header attached plus a question, no thinking.
 run "W2 mid prompt (~500 tok), think off, max 150" \
-    --think off --max 150 -f src/qwfn_vocab.h -p "Summarise what this header does in two sentences."
+    --think off --max 150 -f src/fti_vocab.h -p "Summarise what this header does in two sentences."
 
 # W3: a ~2500-token prompt: a whole tool source attached, no thinking.
 run "W3 long prompt (~2500 tok), think off, max 200" \
-    --think off --max 200 -f tools/qwfn_gen.cpp -p "What command-line flags does this tool accept? List them briefly, one per line."
+    --think off --max 200 -f tools/fti_gen.cpp -p "What command-line flags does this tool accept? List them briefly, one per line."
 
 # W4: three-turn chat over stdin, short turns, no thinking.
 echo "=================== W4 three-turn chat, think off, max 120 ==================="

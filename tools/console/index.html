@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>qwfn console</title>
+<title>fti console</title>
 <style>
   :root { --bg:#0f1216; --panel:#171b21; --line:#262c35; --fg:#e6e9ee; --dim:#8b95a3; --acc:#6ee7b7; --warn:#f6c453; --bad:#f87171; --ok:#6ee7b7; --blue:#7cb8ff; --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
   * { box-sizing:border-box }
@@ -88,7 +88,7 @@
 </head>
 <body>
 <header>
-  <h1>qwfn console</h1>
+  <h1>fti console</h1>
   <span class="pill"><span id="dot" class="dot"></span><span id="state">connecting…</span></span>
   <span class="pill" id="uptime"></span>
   <span class="pill" id="livepill" hidden></span>
@@ -278,9 +278,9 @@ const post = (path, body) => api(path, { method: 'POST', headers: {'Content-Type
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
-  try { localStorage.setItem('qwfn.tab', b.dataset.tab); } catch (e) {}
+  try { localStorage.setItem('fti.tab', b.dataset.tab); } catch (e) {}
 });
-try { const t = (location.hash || '').replace('#', '') || localStorage.getItem('qwfn.tab'); if (t) { const b = document.querySelector('nav button[data-tab="' + t + '"]'); if (b) b.click(); } } catch (e) {}
+try { const t = (location.hash || '').replace('#', '') || localStorage.getItem('fti.tab'); if (t) { const b = document.querySelector('nav button[data-tab="' + t + '"]'); if (b) b.click(); } } catch (e) {}
 
 // ---- models and locations ----
 let locations = [], skipped = [];

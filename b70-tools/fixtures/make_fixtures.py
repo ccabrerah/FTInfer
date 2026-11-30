@@ -4,7 +4,7 @@
   make_fixtures.py json OUT_DIR [SIZES_K ...]          ctx{N}k.json: a chat request whose user turn is ~N thousand
                                                         tokens of public-domain text plus a question (default 20 40 60 80 100)
   make_fixtures.py text OUT.txt [CHARS]                the raw text (default ~150K chars, ~40K tokens) for
-                                                        `qwfn-tok <head shard> --raw OUT.txt > p40k.ids` (the NLL replay)
+                                                        `fti-tok <head shard> --raw OUT.txt > p40k.ids` (the NLL replay)
 
 The text is Project Gutenberg eBook #8300 (The Bible, Douay-Rheims), fetched once and cached next to the output;
 --source FILE_OR_URL uses another. Sizes are set by characters at ~3.55 characters per token (this tokenizer on this

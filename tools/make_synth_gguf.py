@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a synthetic qwen4exp GGUF for testing the Windows port without the
 111 GB checkpoint. Minimal valid metadata the engine reads (see
-src/qwfn_model.cpp read_metadata), a few expert tensors with recognizable
+src/fti_model.cpp read_metadata), a few expert tensors with recognizable
 payload bytes, and the PLE tensor."""
 
 import os
@@ -182,7 +182,7 @@ def _write(f):
         # GGUF tensor offsets are relative to the start of the tensor data
         f.write(struct.pack("<Q", toff))
     f.write(b"\x00" * pad_to_4096)
-    # payloads: byte pattern (i*31+7)&0xff, same generator as qwfn_io_test
+    # payloads: byte pattern (i*31+7)&0xff, same generator as fti_io_test
     total = off
     buf = bytearray(total)
     for i in range(total):

@@ -3,46 +3,46 @@
 # configuration sees identical routing (GPU decode is nondeterministic and
 # comparing different generated texts produces phantom variance).
 #
-#   scripts/bench_replay.sh <name> [extra qwfn-gen flags...]
+#   scripts/bench_replay.sh <name> [extra fti-gen flags...]
 #
 #   SCENARIO=short   a framed one-line question, thinking on (default)
 #   SCENARIO=doc     the engineering log and the roadmap attached (~40K tokens), then a question
 #   MODEL, CTX (131072), GEN (200), RAM (12), VRAM (12) override the defaults; GEN_BIN points
-#   the replay run at another qwfn-gen binary for a binary-vs-binary A/B.
+#   the replay run at another fti-gen binary for a binary-vs-binary A/B.
 #
 # The first call for a scenario builds its inputs: the prompt through the model's
-# tokenizer (qwfn-tok) and, with one greedy generation at the default settings,
+# tokenizer (fti-tok) and, with one greedy generation at the default settings,
 # the replay sequence. Both live in bench/replay/ and are reused after that.
 # Every run appends one line to bench/replay/summary.tsv.
 set -u
 cd "$(dirname "$0")/.."
 MODEL=${MODEL:-$HOME/.cache/huggingface/hub/models--unsloth--Qwen3.8-Flash-Next-GGUF/snapshots/5d16c055a7c5cb276e721ee154f9c22420dde2a1/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf}
 SCEN=${SCENARIO:-short}; GEN=${GEN:-200}; CTX=${CTX:-131072}; RAM=${RAM:-12}; VRAM=${VRAM:-12}
-GEN_BIN=${GEN_BIN:-./build/qwfn-gen}   # an older binary for an A/B (e.g. build/qwfn-gen.pre-pack)
+GEN_BIN=${GEN_BIN:-./build/fti-gen}   # an older binary for an A/B (e.g. build/fti-gen.pre-pack)
 DIR=bench/replay; mkdir -p "$DIR"
 PROMPT=$DIR/$SCEN.prompt; REPLAY=$DIR/$SCEN.replay
 COMMON=(--ram "$RAM" --vram "$VRAM" --ctx "$CTX" --kv q4_0 --batch 4096 --gen "$GEN")
 FILTER="CUDA graph warmup\|^load_backend\|^ggml_cuda_init\|Device 0\|cudaMalloc failed"
 
-for n in qwfn-server qwfn-chat qwfn-gen; do
+for n in fti-server fti-chat fti-gen; do
     if pgrep -x "$n" >/dev/null; then echo "an engine is already running ($n); stop it first" >&2; exit 1; fi
 done
-[ $# -ge 1 ] || { echo "usage: $0 <name> [qwfn-gen flags...]" >&2; exit 1; }
+[ $# -ge 1 ] || { echo "usage: $0 <name> [fti-gen flags...]" >&2; exit 1; }
 name=$1; shift
 
 if [ ! -s "$PROMPT" ]; then
     case "$SCEN" in
-        short) ./build/qwfn-tok "$MODEL" --chat "Explain in three sentences why mixture-of-experts models are cheaper to run than dense models with the same parameter count." > "$PROMPT" ;;
-        doc)   ./build/qwfn-tok "$MODEL" --chat "Using only the attached engineering log and roadmap, name the two largest remaining decode costs on the Q4 file and say what the roadmap proposes for each." --file docs/ENGINEERING.md --file ROADMAP.md > "$PROMPT" ;;
-        mid)   ./build/qwfn-tok "$MODEL" --chat "Using only the attached excerpt of the engineering log, list every measured decode cost it names with its size, then say which one you would attack first and why." --file bench/replay/mid.txt > "$PROMPT" ;;   # ~1,500 tokens: a tool result's size, above the batch path's 512
-        code)  ./build/qwfn-tok "$MODEL" --chat "Write a Python module with a class LRUCache(capacity) offering get(key) and put(key, value) in O(1) using a doubly linked list and a dict, plus a small unittest suite covering eviction order, update-on-access and capacity 1. Code only, no explanations." --think off > "$PROMPT" ;;
+        short) ./build/fti-tok "$MODEL" --chat "Explain in three sentences why mixture-of-experts models are cheaper to run than dense models with the same parameter count." > "$PROMPT" ;;
+        doc)   ./build/fti-tok "$MODEL" --chat "Using only the attached engineering log and roadmap, name the two largest remaining decode costs on the Q4 file and say what the roadmap proposes for each." --file docs/ENGINEERING.md --file ROADMAP.md > "$PROMPT" ;;
+        mid)   ./build/fti-tok "$MODEL" --chat "Using only the attached excerpt of the engineering log, list every measured decode cost it names with its size, then say which one you would attack first and why." --file bench/replay/mid.txt > "$PROMPT" ;;   # ~1,500 tokens: a tool result's size, above the batch path's 512
+        code)  ./build/fti-tok "$MODEL" --chat "Write a Python module with a class LRUCache(capacity) offering get(key) and put(key, value) in O(1) using a doubly linked list and a dict, plus a small unittest suite covering eviction order, update-on-access and capacity 1. Code only, no explanations." --think off > "$PROMPT" ;;
         *) echo "unknown SCENARIO $SCEN" >&2; exit 1 ;;
     esac
     echo "prompt: $(wc -w < "$PROMPT") tokens -> $PROMPT"
 fi
 if [ ! -s "$REPLAY" ]; then
     echo "generating the replay sequence (greedy, default settings)..."
-    ./build/qwfn-gen "$MODEL" --prompt-file "$PROMPT" --save-replay "$REPLAY" "${COMMON[@]}" 2>&1 | grep -v "$FILTER" > "$DIR/$SCEN.gen.log"
+    ./build/fti-gen "$MODEL" --prompt-file "$PROMPT" --save-replay "$REPLAY" "${COMMON[@]}" 2>&1 | grep -v "$FILTER" > "$DIR/$SCEN.gen.log"
     echo "replay: $(wc -l < "$REPLAY") tokens -> $REPLAY"
 fi
 

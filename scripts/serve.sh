@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start qwfn-server with the flags that measured best for long context, after
+# Start fti-server with the flags that measured best for long context, after
 # picking the model from what is in the Hugging Face cache.
 #
 #   scripts/serve.sh                 menu, then start
@@ -20,16 +20,16 @@
 #
 # Optimal flags (measured on the reference machine, 16 GB GPU + 30 GB RAM):
 # --ram 12 --ctx 163840 --batch 4096 --kv q4_0. Change them with
-# QWFN_RAM, QWFN_CTX, QWFN_BATCH, QWFN_KV, or by passing the flag explicitly
-# (the last occurrence wins in qwfn-server).
+# FTI_RAM, FTI_CTX, FTI_BATCH, FTI_KV, or by passing the flag explicitly
+# (the last occurrence wins in fti-server).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 HF=${HF_HOME:-$HOME/.cache/huggingface}/hub
-RAM=${QWFN_RAM:-12}; CTX=${QWFN_CTX:-163840}; BATCH=${QWFN_BATCH:-4096}; KV=${QWFN_KV:-q4_0}
+RAM=${FTI_RAM:-12}; CTX=${FTI_CTX:-163840}; BATCH=${FTI_BATCH:-4096}; KV=${FTI_KV:-q4_0}
 
 # A model number is only recognised as the FIRST argument; anything else passes
-# through to qwfn-server (so `--reserve 1024` keeps its value).
+# through to fti-server (so `--reserve 1024` keeps its value).
 pick=""; dry=0; list=0; vision=1; specblk=1; mtp=0; extra=()
 if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then pick=$1; shift; fi
 for a in "$@"; do
@@ -79,10 +79,10 @@ if ! [[ "$pick" =~ ^[0-9]+$ ]] || [ "$pick" -lt 1 ] || [ "$pick" -gt ${#models[@
 model=${models[$((pick - 1))]}
 
 # The machine fits one engine at a time (pinned RAM arena + the VRAM tier).
-for n in qwfn-server qwfn-chat qwfn-gen qwfn-gen.late qwfn-gen.prev qwfn-gen.pred; do
+for n in fti-server fti-chat fti-gen fti-gen.late fti-gen.prev fti-gen.pred; do
     if pgrep -x "$n" >/dev/null; then echo "an engine is already running ($n); stop it first (pkill -x $n)" >&2; exit 1; fi
 done
-[ -x build/qwfn-server ] || { echo "build/qwfn-server not found; build first (cmake --build build)" >&2; exit 1; }
+[ -x build/fti-server ] || { echo "build/fti-server not found; build first (cmake --build build)" >&2; exit 1; }
 
 # The vision projector ships in the snapshot directory above the quant's own (or beside
 # the shards): pass it so a harness that sends an image gets an answer, not a 400.
@@ -100,7 +100,7 @@ if [ $mtp -eq 1 ]; then
         [ -e "$f" ] && { extra+=(--mtp "$f"); break; }
     done
 fi
-cmd=(./build/qwfn-server "$model" --ram "$RAM" --ctx "$CTX" --batch "$BATCH" --kv "$KV" "${extra[@]}")
+cmd=(./build/fti-server "$model" --ram "$RAM" --ctx "$CTX" --batch "$BATCH" --kv "$KV" "${extra[@]}")
 echo "starting: ${cmd[*]}" | sed "s|$HF/||"
 [ $dry -eq 1 ] && exit 0
 exec "${cmd[@]}"

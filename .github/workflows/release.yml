@@ -1,5 +1,5 @@
-# The release bundles, built here: dist/qwfnfer-linux-x86_64-cuda.zip (scripts/package.sh) and
-# dist\qwfnfer-windows-x86_64-cuda.zip (scripts/package.ps1), both x86_64 with NVIDIA CUDA.
+# The release bundles, built here: dist/ftinfer-linux-x86_64-cuda.zip (scripts/package.sh) and
+# dist\ftinfer-windows-x86_64-cuda.zip (scripts/package.ps1), both x86_64 with NVIDIA CUDA.
 #
 #   push a tag v*                      -> the zip is built and attached to the tag's release,
 #                                         which is created if it does not exist (a prerelease when
@@ -140,15 +140,15 @@ jobs:
             CUDA_LIBS="$CUDA_HOME/targets/x86_64-linux/lib" bash scripts/package.sh
       - name: The zip, unpacked, on the CPU (.github/scripts/bundle_check.py)
         run: |
-          cmake --build build-portable --target qwfn-gen qwfn-refdump qwfn-logits | tail -2
+          cmake --build build-portable --target fti-gen fti-refdump fti-logits | tail -2
           # no NVIDIA driver here: without the link stub the bundle meets the missing libcuda.so.1
           # of a machine that has none, and runs on the CPU
           rm -f /usr/lib/x86_64-linux-gnu/libcuda.so.1 && ldconfig
-          python3 .github/scripts/bundle_check.py dist/qwfnfer-linux-x86_64-cuda.zip build-portable "$RUNNER_TEMP/bundle-check"
+          python3 .github/scripts/bundle_check.py dist/ftinfer-linux-x86_64-cuda.zip build-portable "$RUNNER_TEMP/bundle-check"
       - uses: actions/upload-artifact@v6
         with:
-          name: qwfnfer-linux-x86_64-cuda
-          path: dist/qwfnfer-linux-x86_64-cuda.zip
+          name: ftinfer-linux-x86_64-cuda
+          path: dist/ftinfer-linux-x86_64-cuda.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -223,14 +223,14 @@ jobs:
       - name: The zip, unpacked, on the CPU (.github\scripts\bundle_check.py)
         # no NVIDIA driver on the runner, so ggml-cuda.dll does not load: the CPU variants run
         run: |
-          cmake --build build-portable-win --target qwfn-gen qwfn-refdump qwfn-logits
+          cmake --build build-portable-win --target fti-gen fti-refdump fti-logits
           if ($LASTEXITCODE) { exit 1 }
-          python .github\scripts\bundle_check.py dist\qwfnfer-windows-x86_64-cuda.zip build-portable-win "$env:RUNNER_TEMP\bundle-check"
+          python .github\scripts\bundle_check.py dist\ftinfer-windows-x86_64-cuda.zip build-portable-win "$env:RUNNER_TEMP\bundle-check"
           if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v6
         with:
-          name: qwfnfer-windows-x86_64-cuda
-          path: dist/qwfnfer-windows-x86_64-cuda.zip
+          name: ftinfer-windows-x86_64-cuda
+          path: dist/ftinfer-windows-x86_64-cuda.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -253,7 +253,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$RELEASE_TAG"
-          cd dist && sha256sum qwfnfer-*.zip > SHA256SUMS && cat SHA256SUMS && cd ..
+          cd dist && sha256sum ftinfer-*.zip > SHA256SUMS && cat SHA256SUMS && cd ..
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             pre=""; case "$tag" in *-*) pre="--prerelease" ;; esac
             # .github/release-notes/<tag>.md, when there is one, goes above GitHub's generated list
@@ -266,7 +266,7 @@ jobs:
               if [ -n "$at" ] && [ "$at" != "$GITHUB_SHA" ]; then echo "$tag already tags $at, not $GITHUB_SHA" >&2; exit 1; fi
               where=(--target "$GITHUB_SHA")
             fi
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${where[@]}" --title "QwFNfer $tag" --generate-notes "${notes[@]}" $pre
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${where[@]}" --title "FTInfer $tag" --generate-notes "${notes[@]}" $pre
           fi
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
-            dist/qwfnfer-linux-x86_64-cuda.zip dist/qwfnfer-windows-x86_64-cuda.zip dist/SHA256SUMS
+            dist/ftinfer-linux-x86_64-cuda.zip dist/ftinfer-windows-x86_64-cuda.zip dist/SHA256SUMS

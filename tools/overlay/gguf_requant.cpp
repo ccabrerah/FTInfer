@@ -1,5 +1,5 @@
 // Quick re-encode of selected tensors of a split GGUF, for speed tests only (quantizing already-quantized
-// weights keeps their error). The output shards hold only the converted tensors; qwfn's loader keeps the
+// weights keeps their error). The output shards hold only the converted tensors; fti's loader keeps the
 // first tensor of a name across shards, so a variant is: a metadata head, the converted shards, then the
 // original shards (symlinks).
 //   gguf_requant meta  HEAD_IN OUT SPLIT_COUNT                 metadata-only head with split.count replaced
@@ -263,7 +263,7 @@ int main(int argc, char ** argv) {
         }
         fflush(stdout);
     }
-    // Tail slack: qwfn's prefill reader rounds each expert range up to the I/O alignment, which runs
+    // Tail slack: fti's prefill reader rounds each expert range up to the I/O alignment, which runs
     // past the end of a file whose last tensor is an expert tensor (a short read, reported as an error).
     if (err_mode) { printf("err mode: no file written\n"); return 0; }   // no output file to pad
     std::vector<uint8_t> tail(1u << 20, 0);

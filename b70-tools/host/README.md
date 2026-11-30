@@ -8,7 +8,7 @@ has besides the repository's build.
   source oneAPI again, or the server finds no GPU ("No device of requested type available").
 - **oneDNN with SYCL runtimes** in `/opt/onednn-sycl`: `build-onednn-sycl.sh`. `scripts/b70/build-llama-sycl.sh`
   takes it from `DNNL_DIR`.
-- **Locked memory**: `QWFN_LOCK_HOST=1` needs the memlock limit raised, or it logs "NOT locked" and runs
+- **Locked memory**: `FTI_LOCK_HOST=1` needs the memlock limit raised, or it logs "NOT locked" and runs
   unlocked (`ulimit -l` is 8 MB by default). Under systemd: `LimitMEMLOCK=infinity` in the service; by hand:
   `sudo prlimit --memlock=unlimited setpriv --reuid=$USER --regid=$USER --init-groups <command>`. Check the log for
   `locked (VmLck +... MB), registered with the GPU driver`.

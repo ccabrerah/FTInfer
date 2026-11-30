@@ -2,9 +2,9 @@
 with a PATH that holds no compiler, CUDA toolkit or build tree (Windows) and no LD_LIBRARY_PATH
 (Linux), so every library comes from the bundle's own bin/ or the system.
 
-  1. the bundled qwfn-server loads the tiny random qwen4exp model (tools/make_tiny_model.py) on the
+  1. the bundled fti-server loads the tiny random qwen4exp model (tools/make_tiny_model.py) on the
      CPU and answers /health;
-  2. with qwfn-gen, qwfn-refdump and qwfn-logits from the same portable build copied next to it,
+  2. with fti-gen, fti-refdump and fti-logits from the same portable build copied next to it,
      .github/scripts/tiny_model_check.py runs out of that bin/: the engine on the bundle's ggml
      libraries gives exactly the tokens llama.cpp gives on them.
 
@@ -41,7 +41,7 @@ with socket.socket() as s:
     s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
 log_path = os.path.join(work, "server.log")
 with open(log_path, "wb") as log:
-    srv = subprocess.Popen([os.path.join(bin_dir, "qwfn-server" + ext), model, "--cpu", "--ram", "2", "--ctx", "1024",
+    srv = subprocess.Popen([os.path.join(bin_dir, "fti-server" + ext), model, "--cpu", "--ram", "2", "--ctx", "1024",
                             "--host", "127.0.0.1", "--port", str(port)], stdout=log, stderr=subprocess.STDOUT, env=env)
     health, t0 = None, time.time()
     while time.time() - t0 < 180 and srv.poll() is None:
@@ -57,12 +57,12 @@ with open(log_path, "wb") as log:
 with open(log_path, "rb") as f:
     text = f.read().decode("utf-8", "replace")
 ok = alive and bool(health) and health.get("status") == "ok"
-print(("ok    " if ok else "FAIL  ") + "the bundled qwfn-server loads the tiny model on the CPU and answers /health: %s" % health, flush=True)
+print(("ok    " if ok else "FAIL  ") + "the bundled fti-server loads the tiny model on the CPU and answers /health: %s" % health, flush=True)
 if not ok:
     print(text[-4000:]); sys.exit(1)
 
 # 2. the engine against llama.cpp, on the bundle's libraries
-for tool in ("qwfn-gen", "qwfn-refdump", "qwfn-logits"):
+for tool in ("fti-gen", "fti-refdump", "fti-logits"):
     shutil.copy2(os.path.join(build, tool + ext), bin_dir)
 r = subprocess.run([sys.executable, os.path.join(here, "tiny_model_check.py"), bin_dir, work], env=env)
 sys.exit(r.returncode)

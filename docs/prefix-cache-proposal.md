@@ -8,7 +8,7 @@ departs from it and what was measured.
 
 The engine keeps one sequence. Today a request either strictly extends what the engine already
 consumed -- in which case only the tail is prefilled -- or it resets and re-prefills from scratch
-(`qwfn_server.cpp`, the `extend` test around line 1003). Two clients alternating, say a coding agent
+(`fti_server.cpp`, the `extend` test around line 1003). Two clients alternating, say a coding agent
 and a chat assistant, therefore pay a full prefill on every switch. For a 21K-token context that is
 **~86 s per switch**, which makes alternation unusable however fast decode is.
 
@@ -21,7 +21,7 @@ startup parameter; when it is full, evict to make room.
 **Non-goals for this work**, all deliberately:
 
 - **Concurrency.** Still one request at a time under the existing mutex. Unified KV with parallel
-  requests is known to corrupt QSA block pooling upstream, and `qwfn_state.h` says so in its header.
+  requests is known to corrupt QSA block pooling upstream, and `fti_state.h` says so in its header.
   Checkpointing buys fast *switching*, not parallel decoding, and that is the whole ask here.
 - **Block-level sharing** (vLLM-style paged radix trees). We store and restore whole checkpoints; two
   conversations sharing a system prompt do not share its pages. Simpler, and enough for 2-3 agents.
@@ -34,14 +34,14 @@ Two architectural facts make this much less painful than it would be for a fully
 
 **1. Three quarters of the layers carry constant-size state.** Of 48 layers, only 12 are sparse
 attention with a growing KV cache; the other 36 are gated DeltaNet with a `[128,128,48]` recurrent
-state that does not grow with context (`qwfn_state.cpp:51`). So the "you cannot rewind a scan" problem
+state that does not grow with context (`fti_state.cpp:51`). So the "you cannot rewind a scan" problem
 costs a **fixed 113 MB**, not something proportional to the prefix.
 
 **2. The engine already rewinds recurrent state.** MTP verification does exactly this: `rollback_n()`
-(`qwfn_engine.cpp:3256`) copies per-layer DeltaNet state and conv history back from snapshot slots,
+(`fti_engine.cpp:3256`) copies per-layer DeltaNet state and conv history back from snapshot slots,
 decrements `n_past_`, and relies on the KV/indexer/pooled rows of undone positions simply being
 overwritten by what comes next. The snapshots are written by the graph itself
-(`gb.set_rollback(...)`, `qwfn_engine.cpp:1864`; on SYCL they are fused into the DeltaNet kernel), so
+(`gb.set_rollback(...)`, `fti_engine.cpp:1864`; on SYCL they are fused into the DeltaNet kernel), so
 capture is nearly free. What is missing is scope, not mechanism: `rb_nsnap_` allocates one slot per
 draft token and the snapshots describe "now minus one or two tokens", never "conversation B at token
 4000".
@@ -64,7 +64,7 @@ missing field corrupts silently rather than failing.
 Derived structures are **rebuilt, not stored**: `qd_.bias` (reset to -inf and recomputed per token),
 `qd_.blk_cells`, `qd_.cell_pos`, the decode bias window, and - corrected by the review - the **QSA pooled
 block keys** `pool_cache_`, which `qsa_pool_rebuild()` regenerates from the raw KV whenever `pool_dirty_`
-is set (it already is after every prefill, `qwfn_engine.cpp:1568`). Dropping them saves ~25 MB per entry
+is set (it already is after every prefill, `fti_engine.cpp:1568`). Dropping them saves ~25 MB per entry
 and removes a class of correctness risk. The restore path sets `pool_dirty_` and calls
 `qsa_decode_prepare()`, exactly as a fresh prefill does.
 
@@ -135,16 +135,16 @@ Nothing about the sampling path, the streaming path or the tool-call handling ch
 ## API sketch
 
 ```cpp
-// qwfn_state.h -- byte-exact copies of the per-sequence tensors, prefix-limited.
+// fti_state.h -- byte-exact copies of the per-sequence tensors, prefix-limited.
 size_t state::checkpoint_bytes(int32_t n_tokens) const;
 bool   state::save(int32_t n_tokens, state_blob & out, std::string & err) const;
 bool   state::restore(const state_blob & in, std::string & err);
 
-// qwfn_engine.h -- the state above plus the engine's own counters and pooled keys.
+// fti_engine.h -- the state above plus the engine's own counters and pooled keys.
 bool engine::checkpoint_save(checkpoint & out, std::string & err);   // at n_past_
 bool engine::checkpoint_restore(const checkpoint & in, std::string & err);
 
-// qwfn_server.cpp -- the pool.
+// fti_server.cpp -- the pool.
 struct prefix_pool {
     struct entry { std::vector<int32_t> tok; std::map<int32_t, uint64_t> img; checkpoint ck; uint64_t used_at; };
     const entry * longest_prefix_of(const std::vector<int32_t> & tok, const std::map<int32_t, uint64_t> & img) const;
@@ -213,12 +213,12 @@ accumulating. Both choices are one line to change if you prefer otherwise.
 
 ## As built
 
-**Code.** `state::checkpoint_bytes/save/restore` (`qwfn_state.*`) walk the same (tensor, leading bytes)
+**Code.** `state::checkpoint_bytes/save/restore` (`fti_state.*`) walk the same (tensor, leading bytes)
 list in the same order: for each attention layer the first `n` rows of K, V and the indexer, for each
 DeltaNet layer the whole state and conv history, then the PLE conv. `engine::checkpoint_save/restore`
-(`qwfn_engine.*`) add the position, tag the state config, refuse under `--mtp`, synchronize the backend,
+(`fti_engine.*`) add the position, tag the state config, refuse under `--mtp`, synchronize the backend,
 and on restore call `reset()` (bias, rollback flags, `pool_dirty_`) before writing, then clear the
-overrides. The server (`tools/qwfn_server.cpp`) has the pool, the `--prefix-cache GB` flag and a
+overrides. The server (`tools/fti_server.cpp`) has the pool, the `--prefix-cache GB` flag and a
 `prefix_cache` block in `/stats`.
 
 **Departures from the design.**
@@ -325,7 +325,7 @@ Expected counters: 2 hits, 4 misses, 3 saves, 2 `skipped_short`, and a pool of o
 
 ## Verification
 
-**P1 gate** - `qwfn-gen --ckpt-test OTHER` (`p10-window.sh ckpt`). GPU decode on the B70 is not
+**P1 gate** - `fti-gen --ckpt-test OTHER` (`p10-window.sh ckpt`). GPU decode on the B70 is not
 bit-reproducible (experts move between tiers), so the gate compares against a measured noise floor
 rather than token identity: *base* prefills a 4,096-token prompt, saves, and decodes 64 greedy tokens;
 *fresh* re-prefills and replays base's tokens; *ckpt* prefills and decodes a different 4K prompt, restores,
@@ -514,7 +514,7 @@ log line on every miss.
 
 Window `boundary b2` (2026-09-16), server run directly with the production launcher's settings (`--ctx 163840
 --vram 24 --ram 16 --prefix-cache 2 --prefix-cache-min 256`), one conversation over a 13.4K-token document, five
-turns (`scripts/box/boundary_test.py`); **new** = this change (boundary 4096), **old** = release `qwfn-4abd10e`.
+turns (`scripts/box/boundary_test.py`); **new** = this change (boundary 4096), **old** = release `fti-4abd10e`.
 
 | Turn | Old: new tokens / total | New: new tokens / total |
 |---|---|---|

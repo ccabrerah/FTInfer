@@ -11,11 +11,11 @@ from its numbers instead of measuring it again under another name. All measureme
 (`--vram 23 --ram 11` unless noted); the B70 registry (`B70-registry.md`) has the surrounding context.
 
 What stays is listed in `PARAMETERS.md`. Every custom feature that stays is behind a switch, default off, and the
-launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
+launcher (`scripts/b70/fti-b70.sh`) turns on the adopted ones.
 
 ## Engine switches
 
-### `QWFN_PROMOTE_SIDE` -- decode's expert promotions on a second queue
+### `FTI_PROMOTE_SIDE` -- decode's expert promotions on a second queue
 
 - **What it did:** put a promotion's copies (the upload of the promoted expert, the swap read-back of the victim, the
   SOA reorder) on a second in-order SYCL queue (ggml-sycl patch 33, `ggml_backend_sycl_init_side_queue`), so they
@@ -26,13 +26,13 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   whichever queue carries it. A copy probe later confirmed the hardware does overlap a copy on a second queue with
   a kernel, but host-to-device and device-to-host copies do not overlap each other, and the upload has nothing to
   hide under.
-- **What replaced it:** `QWFN_PROMOTE_D2D` (kept): only the read-back leaves the critical path (victim copied aside
+- **What replaced it:** `FTI_PROMOTE_D2D` (kept): only the read-back leaves the critical path (victim copied aside
   on the device, read back on the side queue a layer later): settle 2.8 -> 1.7 ms/token, decode ~1.5%.
   Patch 33 stays because D2D uses its side queue.
 
-### `QWFN_PROMOTE_D2D_ALT` -- in-process A/B of D2D (qwfn-gen)
+### `FTI_PROMOTE_D2D_ALT` -- in-process A/B of D2D (fti-gen)
 
-- **What it did:** in `qwfn-gen`, switched `QWFN_PROMOTE_D2D` on and off every N decode tokens inside one process
+- **What it did:** in `fti-gen`, switched `FTI_PROMOTE_D2D` on and off every N decode tokens inside one process
   (a full settle at each switch) and reported ms/token per mode from token 500 on; also the engine's
   `set_promote_d2d()` / the cache's `set_d2d()`.
 - **Data / lesson:** separate processes on this box drift by +-4% (layer-graph time moved 55-70 s per 2,500
@@ -42,17 +42,17 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   the research repo) became the standard instead, because they need no engine support.
 - **Why dropped:** measurement-only code in the product binary; the method is kept in the test scripts.
 
-### `QWFN_LEND_RESTORE_SYNC` -- the restore's old one-batch-at-a-time order
+### `FTI_LEND_RESTORE_SYNC` -- the restore's old one-batch-at-a-time order
 
-- **What it did:** made `QWFN_LEND_RESTORE` (refill the lent layers' VRAM tier after a streamed prompt) read a batch
+- **What it did:** made `FTI_LEND_RESTORE` (refill the lent layers' VRAM tier after a streamed prompt) read a batch
   of experts, upload it, settle, then read the next, with nothing overlapped.
 - **Data:** the pipelined order that replaced it (the next layer's batch read while this one uploads; the reads take
   RAM victims from another layer's pool) restored the same 2,590 experts (4.96 GB) in 2.00 s instead of 2.43-2.45 s
   (-17%, about 0.4 s of time-to-first-token per streamed turn); batch 64 was no different from 32 in either order.
   The reads still run at ~2.5 GB/s against the drive's ~3.3-3.5 GB/s.
-- **Why dropped:** superseded; the restore itself stays behind `QWFN_LEND_RESTORE`.
+- **Why dropped:** superseded; the restore itself stays behind `FTI_LEND_RESTORE`.
 
-### `QWFN_STALE_TOKENS` -- the VRAM tier's staleness window
+### `FTI_STALE_TOKENS` -- the VRAM tier's staleness window
 
 - **What it did:** made the engine's fixed rule "a VRAM resident unused for 24 tokens is replaceable whatever its use
   count" (`STALE_FETCHES = 48 * 24`, upstream's constant) tunable.
@@ -67,9 +67,9 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
 - **Don't redo as:** a hysteresis or budget knob on promotions -- the same simulator showed the engine's sampled
   LFU, pure LRU and full-scan LFU within 0.1% of each other, and an oracle (Belady) saving only ~1 NVMe read per token.
 
-### `QWFN_SWAP_MIN_EF` -- exclusive tiers: don't read back cold victims
+### `FTI_SWAP_MIN_EF` -- exclusive tiers: don't read back cold victims
 
-- **What it did:** with exclusive tiers (`QWFN_RAM_EXCLUSIVE`), a VRAM victim used fewer than N times (the decayed
+- **What it did:** with exclusive tiers (`FTI_RAM_EXCLUSIVE`), a VRAM victim used fewer than N times (the decayed
   per-expert count) was dropped instead of read back into RAM, saving device-to-host traffic.
 - **Data** (tok/s, essay / code / temperature 0.7, `--ram 9`, 120 W, an older stack): read every victim back
   40.9 / 42.2 / 40.7; N=2 38.9 / 41.7 / 40.1; N=4 34.2 / 39.1 / 42.0; N=8 39.1 / 41.5 / 37.7. Read-back traffic fell
@@ -77,17 +77,17 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
 - **Why it failed:** every dropped victim that comes back is an NVMe read (~0.5-1 ms exposed) instead of a ~0.12 ms
   read-back; the trade loses at every threshold.
 
-### `QWFN_RAM_LENT_INCLUSIVE` -- keep the prefill-lent layers inclusive
+### `FTI_RAM_LENT_INCLUSIVE` -- keep the prefill-lent layers inclusive
 
 - **What it did:** with exclusive tiers, the layers whose VRAM tier a streamed prefill borrows kept an inclusive RAM
   tier (sized as if they had no VRAM tier), so a prefill would not drop their VRAM experts to disk.
 - **Data:** `--ram 11`: short prompts 40.8 / 45.9 / 38.8 tok/s against 47.7 / 47.9 / 46.2 fully exclusive (less
   coverage), after a 20K prompt 22.1 vs 20.8. Agent turns at ~55K context: 23-26 tok/s against 20-23, short decode
   -3%, still 11-20 experts per step not in VRAM after a turn.
-- **Why it failed:** `QWFN_LEND_RESTORE` (kept) solves the same problem better: after the prefill it reads the lent
+- **Why it failed:** `FTI_LEND_RESTORE` (kept) solves the same problem better: after the prefill it reads the lent
   layers' former VRAM residents back (hottest first, a ~3 s budget, now pipelined), without costing short prompts.
 
-### `QWFN_PROMOTE_T1` -- the one-token promotion budget at MTP verify steps
+### `FTI_PROMOTE_T1` -- the one-token promotion budget at MTP verify steps
 
 - **What it did:** at a verify step of T positions the engine allows `promote_per_layer x T` promotions per layer
   (each position brings its own experts); this switch kept the one-token budget instead.
@@ -98,7 +98,7 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   experts to the CPU. What actually makes an extra position expensive (~10 ms each on the later stack): the routed
   MoE grows with the unique experts (+5.1 ms), dense Q8_0 +1.0, attention +0.6.
 
-### `QWFN_QSA_CHAIN`, `QWFN_QSA_PROJ_EACH`, `QWFN_QSA_BATCH_EACH` -- the verify step's attention, old shapes
+### `FTI_QSA_CHAIN`, `FTI_QSA_PROJ_EACH`, `FTI_QSA_BATCH_EACH` -- the verify step's attention, old shapes
 
 - **What they did:** restored earlier forms of the T-position (MTP verify) sparse attention: T chained one-position
   calls (`CHAIN`), the q/k/v projections per call (`PROJ_EACH`), norms / rope / gate per position (`BATCH_EACH`).
@@ -110,7 +110,7 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   across four starts. Tok/s differences were inside the I/O spread.
 - **Why dropped:** A/B hooks of an adopted change.
 
-### `QWFN_HC_POST_OP` -- the hyper-connection combine as llama.cpp's DSV4_HC_POST (2026-10-15, never shipped)
+### `FTI_HC_POST_OP` -- the hyper-connection combine as llama.cpp's DSV4_HC_POST (2026-10-15, never shipped)
 
 - **What it did:** `hc_combine` emitted `ggml_dsv4_hc_post(block_out, residual, 2 sigmoid(inject), no comb)` -- the op
   llama.cpp's own qwen4exp graph uses (#28901, SYCL kernel #29132) -- instead of OUT_PROD + ADD.
@@ -120,16 +120,16 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   scale), the product, the add and the next mixer's RMS norm + gamma into one kernel, so emitting the op loses that
   fusion (sigmoid, scale, HC_POST, RMS_NORM+MUL = four launches against one). Patches 03/04/06/11 stay.
 
-### `QWFN_HC_MEAN_MULTI` -- the stream mean as one matmul at verify steps (2026-10-15)
+### `FTI_HC_MEAN_MULTI` -- the stream mean as one matmul at verify steps (2026-10-15)
 
 - **What it did:** extended upstream's one-token stream mean (sigmoid-gated streams times a [hc] vector of 1/hc, one
   matmul) to the MTP verify step's 2-4 positions (on in the launcher since 2026-10-11).
-- **Why dropped:** `QWFN_HC_PRE_OP` (kept, on in the launcher) emits llama.cpp's DSV4_HC_PRE, which does the gate
+- **Why dropped:** `FTI_HC_PRE_OP` (kept, on in the launcher) emits llama.cpp's DSV4_HC_PRE, which does the gate
   and the mean in one kernel at every step width, so the matmul form is no longer built when it is on.
 
-### `QWFN_SETTLE_LATE` -- a layer's promotion settle moved past the next layer graph (2026-10-20, never merged)
+### `FTI_SETTLE_LATE` -- a layer's promotion settle moved past the next layer graph (2026-10-20, never merged)
 
-- **What it did:** with `QWFN_PROMOTE_D2D`, decode settles each layer's promotions right after the layer's MoE
+- **What it did:** with `FTI_PROMOTE_D2D`, decode settles each layer's promotions right after the layer's MoE
   (`expert_cache::settle_promotions_layer`): it waits on the compute queue for this layer's promotion uploads (pinned
   RAM -> VRAM, ~140 us each) and the victims' staging copies, then releases the RAM slots the uploads read, maps the
   victims into their RAM slots, queues their read-backs on the side queue and lands the previous layer's. The switch
@@ -142,7 +142,7 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   window; the sum of the engine's timed decode parts, 36.40-36.47 s in the base runs): promotion settle 2.92 -> 0.18 s,
   layer graphs 27.24 -> 29.85-29.91 s, net -0.2% (36.42 -> 36.34 s). Next to `GGML_SYCL_FUSE_MULTI_MMV` (kept):
   -1.1% against -0.8% for that alone. Exact: the decode logits hash over 300 replayed tokens with promotions on
-  equalled the base's (15,526 promotions in each run; two base runs gave the same hash), and `QWFN_SWAP_CHECK`
+  equalled the base's (15,526 promotions in each run; two base runs gave the same hash), and `FTI_SWAP_CHECK`
   compared 20,480 read-backs with the file, 0 wrong.
 - **The first placement was slower, and why:** settled right after the next graph's wait, before its routing read,
   the victims' read-backs (an expert each, ~1.9 MB) went onto the side queue just ahead of the layer's blocking read of the
@@ -154,11 +154,11 @@ launcher (`scripts/b70/qwfn-b70.sh`) turns on the adopted ones.
   reappeared as layer-graph time. Only the host's own round trip (one sync and the bookkeeping per layer with
   promotions) left the critical path.
 - **Don't redo as:** an event per layer, a settle at the layer's next fetch, or the uploads on a second queue
-  (`QWFN_PROMOTE_SIDE` above): each moves the same wait. What could pay is fewer bytes or less work on that path (the
+  (`FTI_PROMOTE_SIDE` above): each moves the same wait. What could pay is fewer bytes or less work on that path (the
   per-part SOA reorder kernel after each upload, or RAM slots kept in the device layout so a promotion is a plain
   copy), not a later wait.
 
-### `QWFN_PACK_ASYNC` -- the decode routing read queued behind the layer graph (2026-10-20, never merged)
+### `FTI_PACK_ASYNC` -- the decode routing read queued behind the layer graph (2026-10-20, never merged)
 
 - **What it did:** after a replayed decode layer graph the host waits for the graph (`ggml_backend_synchronize`) and
   then reads the readback pack -- the layer output, the routing weights and expert ids, the predictor's next-layer ids
@@ -322,12 +322,12 @@ day (below).
   one-token matvec, stays (patch 22 builds on it; upstream has no equivalent).
 - **Data when adopted:** part of patches 12-15's "~300 fewer kernels per token", layer graphs -8% together.
 - **Why dropped:** llama.cpp added `GGML_OP_DSV4_HC_PRE` (#28901, SYCL #29132): the gated mean in one kernel, at any
-  step width. The engine emits it under `QWFN_HC_PRE_OP` (kept, on in the launcher). Measured (served layout with
+  step width. The engine emits it under `FTI_HC_PRE_OP` (kept, on in the launcher). Measured (served layout with
   the draft head): decode layer graphs identical to the fusion's (recurrent 587-588 vs 587 us, attention 886-887 vs
   885 us); prefill dense graphs on a 38K prompt 27.0 / 26.3 s against 31.5 / 28.0 s, since the op also replaces the
   prefill's sigmoid, multiply, copy, three adds and scale; `test-backend-ops` DSV4_HC_PRE 18/18.
 
-### `QWFN_LIGHTNING_IDX=2` -- llama.cpp's lightning indexer for prompt chunks (2026-10-15; the switch's value 1 stays)
+### `FTI_LIGHTNING_IDX=2` -- llama.cpp's lightning indexer for prompt chunks (2026-10-15; the switch's value 1 stays)
 
 - **What it does:** the indexer's block scores as `GGML_OP_LIGHTNING_INDEXER` (llama.cpp #29825's form) instead of a
   [blocks, 4 heads, T] matmul, a ReLU and patch 16's head sum; it never materializes the per-head scores.
@@ -345,7 +345,7 @@ day (below).
   runs of one configuration, 1.57-1.91 across placements over 2,500 tokens. A per-token comparison shows ~100 of
   2,500 tokens flipping by more than 1 nat in both directions (near-tie routing), not a systematic shift. Bit-exact
   claims need the same placement (the A-B comparisons above that report identical NLL had it), or a check of the
-  device contents (`QWFN_TIER_CHECK`, `QWFN_SWAP_CHECK`).
+  device contents (`FTI_TIER_CHECK`, `FTI_SWAP_CHECK`).
 - **Compare speeds inside one GPU window, interleaved (A-B-B-A).** Between windows the layer-graph time drifts by
   +-4%, larger than most single changes.
 - **What is still at the hardware's limit** (so new kernels there will not pay): the dense Q8_0 matvecs and the

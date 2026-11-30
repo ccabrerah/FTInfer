@@ -1,14 +1,14 @@
 """The engine against llama.cpp on a tiny random qwen4exp model (tools/make_tiny_model.py), with no GPU:
 
-  1. the forward-pass graph (qwfn-logits --qsa) gives llama.cpp's top-10 next-token tokens, logits
+  1. the forward-pass graph (fti-logits --qsa) gives llama.cpp's top-10 next-token tokens, logits
      within 0.02, on a 300-token prompt where the sparse attention selects 68 of 300 cells;
-  2. the engine itself (qwfn-gen --cpu: the expert cache, direct-I/O reads, the PLE gather, prefill
+  2. the engine itself (fti-gen --cpu: the expert cache, direct-I/O reads, the PLE gather, prefill
      and decode) continues that prompt greedily with exactly llama.cpp's 16 tokens, through the
      token-by-token prompt path, the streamed one in several chunks and (Linux) io_uring reads, with the file's tensors
      laid out for the engine's 512-byte bounce path and for its page layout.
 
 usage: tiny_model_check.py <build dir> [work dir]
-llama.cpp's reference is qwfn-refdump, built against the same llama.cpp tree."""
+llama.cpp's reference is fti-refdump, built against the same llama.cpp tree."""
 import os, random, re, subprocess, sys
 
 build = os.path.abspath(sys.argv[1])
@@ -45,14 +45,14 @@ for align in (32, 4096):
     run([sys.executable, maker, model, "--align", str(align)]).check_returncode()
     print("\n== %s" % os.path.basename(model), flush=True)
 
-    ref = run([exe("qwfn-refdump"), model, prompt, "--gen", "16", "--filter", "no-intermediates"])
+    ref = run([exe("fti-refdump"), model, prompt, "--gen", "16", "--filter", "no-intermediates"])
     check(ref.returncode == 0, "llama.cpp loads and runs the tiny model")
     if ref.returncode: continue
     ref_top, ref_gen = top10(ref.stdout), generated(ref.stdout)
     check(len(ref_top) == 10 and ref_gen and len(ref_gen) == 16, "llama.cpp's top-10 logits and 16 greedy tokens: %s" % ref_gen)
 
     if align == 32:
-        ours = run([exe("qwfn-logits"), model, prompt, "--qsa"])
+        ours = run([exe("fti-logits"), model, prompt, "--qsa"])
         top = dict(top10(ours.stdout)); want = dict(ref_top)
         # The same ten tokens, each logit within 0.02. Not closer: the engine selects whole blocks
         # of cells (17 blocks, 68 cells here) where llama.cpp selects 64 cells, so the attention
@@ -66,7 +66,7 @@ for align in (32, 4096):
              ("streamed prompt, 3 chunks of 128", ["--prefill-decode-max", "1", "--batch", "128"])]
     if os.name != "nt": paths.append(("io_uring reads", ["--io-uring"]))   # the thread pool is the default
     for label, extra in paths:
-        g = run([exe("qwfn-gen"), model, "--prompt", prompt, "--gen", "16", "--cpu", "--ram", "2", "--ctx", "1024"] + extra)
+        g = run([exe("fti-gen"), model, "--prompt", prompt, "--gen", "16", "--cpu", "--ram", "2", "--ctx", "1024"] + extra)
         if "io_uring_queue_init failed" in g.stdout + g.stderr:   # a container's seccomp, an old kernel
             print("skip  engine, %s: io_uring is not available here" % label, flush=True); continue
         got = generated(g.stdout)

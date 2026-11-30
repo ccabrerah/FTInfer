@@ -4,9 +4,9 @@
     gguf_fetch.py [--jobs N] VARIANT OUT.gguf PATTERN [PATTERN ...]
 
 VARIANT is a directory in the HF repo (e.g. UD-Q2_K_XL); PATTERNs are regexes matched against tensor names.
-The output carries no metadata keys: qwfn reads those from the head shard and takes the first tensor of a
+The output carries no metadata keys: fti reads those from the head shard and takes the first tensor of a
 name across shards, so this file is an overlay that wins over the originals. A megabyte of zero slack is
-appended because qwfn's prefill rounds expert ranges up to the I/O alignment.
+appended because fti's prefill rounds expert ranges up to the I/O alignment.
 """
 import argparse, concurrent.futures, json, os, re, struct, sys, threading, time, urllib.request
 
@@ -27,7 +27,7 @@ def get(url, start, end, retries=6):
     """Bytes [start, end] inclusive, with retries."""
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"Range": "bytes=%d-%d" % (start, end), "User-Agent": "qwfn-xpu"})
+            req = urllib.request.Request(url, headers={"Range": "bytes=%d-%d" % (start, end), "User-Agent": "fti-xpu"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 if r.status != 206:
                     raise RuntimeError("expected 206, got %s" % r.status)

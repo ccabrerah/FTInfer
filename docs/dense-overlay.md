@@ -8,7 +8,7 @@ keeps the **first** tensor of a name across shards, so the replacements win.
 `scripts/b70/build-overlay.sh GSQ_DIR OUT_DIR [v1|v2|v3|v4]` fetches the replacement tensors from
 `unsloth/Qwen3.8-Flash-Next-GGUF` by HTTP range (`tools/overlay/gguf_fetch.py`, only those tensors' bytes)
 and assembles the head (`gguf-requant meta`). Run the server on the new head with
-`QWFN_VOCAB_MODEL=<stock head shard>`: llama.cpp's split loader, which reads the tokenizer, rejects shards
+`FTI_VOCAB_MODEL=<stock head shard>`: llama.cpp's split loader, which reads the tokenizer, rejects shards
 that carry no `split.no`.
 
 What each overlay contains and what it measured: v2 in the README's validated run configuration, v3 and v4 in its

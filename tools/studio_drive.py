@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Drive Unsloth Studio's own proxy code against qwfn-server: ExternalProviderClient
+"""Drive Unsloth Studio's own proxy code against fti-server: ExternalProviderClient
 (the httpx client with the 300 s read timeout, the SSE relay and sanitizer) for a chat
 turn, and stream_with_studio_tools + OAICompatTransport (Unsloth's tool loop, executing
 its python/terminal/edit_file tools in its sandbox) for a tools turn -- the exact code the

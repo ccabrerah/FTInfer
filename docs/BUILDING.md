@@ -29,7 +29,7 @@ cmake --build build -j && sudo cmake --install build
 The engine runs on a patched ggml tree (llama.cpp `a0e6dc7` + `patches/ggml-sycl/*.patch`), then builds against it:
 
 ```sh
-git clone https://github.com/ccabrerah/QwFNfer-xpu && cd QwFNfer-xpu
+git clone https://github.com/ccabrerah/FTInfer && cd FTInfer
 scripts/b70/build-llama-sycl.sh ~/src/llama-b70          # DNNL_DIR=... if oneDNN is elsewhere
 source /opt/intel/oneapi/setvars.sh
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -37,7 +37,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j
 ```
 
-You get `build/qwfn-server` (the OpenAI/Anthropic-compatible server) and `build/gguf-requant` (used below).
+You get `build/fti-server` (the OpenAI/Anthropic-compatible server) and `build/gguf-requant` (used below).
 After pulling new patches, delete `~/src/llama-b70` and run the build script again (it only applies patches to a
 fresh tree).
 
@@ -67,10 +67,10 @@ The files `RUNNING.md` uses:
 
 | Variable | File |
 |---|---|
-| `QWFN_B70_GSQ` | `$M/gsq-rco/Q2_0` |
-| `QWFN_B70_HEAD` | `$M/overlay/v4/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00008.gguf` |
-| `QWFN_B70_MTP` | `$M/mtp/mtp-q2-00001-of-00003.gguf` |
-| `QWFN_B70_DRAFT_VOCAB` | `$M/mtp/draft_vocab_lat60.bin` |
+| `FTI_B70_GSQ` | `$M/gsq-rco/Q2_0` |
+| `FTI_B70_HEAD` | `$M/overlay/v4/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00008.gguf` |
+| `FTI_B70_MTP` | `$M/mtp/mtp-q2-00001-of-00003.gguf` |
+| `FTI_B70_DRAFT_VOCAB` | `$M/mtp/draft_vocab_lat60.bin` |
 | `--mmproj` | `$M/gsq-rco/mmproj-Qwen3.8-Flash-Next-BF16.gguf` |
 
 Optional, saves 15 GB: drop the tensors the v4 head shadows from the stock first shard (after this only v4-style

@@ -1,11 +1,11 @@
 # The enum half of patches/ggml-sycl/09-q2_0-soa.patch, 17-iq4_nl-soa.patch and 31-q8_0-soa.patch.
 #
 # The engine's sources name GGML_TYPE_Q2_0_SOA, GGML_TYPE_IQ4_NL_SOA and GGML_TYPE_Q8_0_SOA
-# (src/qwfn_expert_cache.h, src/qwfn_expert_cache.cpp), so an unpatched ggml.h does not compile
-# them -- that is why a CI that fetches a vanilla tree fails at qwfn_expert_cache.h:423.
+# (src/fti_expert_cache.h, src/fti_expert_cache.cpp), so an unpatched ggml.h does not compile
+# them -- that is why a CI that fetches a vanilla tree fails at fti_expert_cache.h:423.
 #
 # The SOA layout itself is Intel-SYCL only (its kernels live in the patches), and the engine's SOA
-# staging is env-gated (QWFN_Q2_SOA, QWFN_IQ4_SOA, QWFN_Q8_SOA): with none of those set, no tensor
+# staging is env-gated (FTI_Q2_SOA, FTI_IQ4_SOA, FTI_Q8_SOA): with none of those set, no tensor
 # of these types is ever created, so libggml (which knows types only up to 43) never sees one.
 # Declaring the enums is all a CPU/CUDA build needs to compile; it is not a layout change.
 #

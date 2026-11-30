@@ -1,7 +1,7 @@
-# Build the relocatable Windows release bundle: dist\qwfnfer-windows-x86_64-cuda.zip
+# Build the relocatable Windows release bundle: dist\ftinfer-windows-x86_64-cuda.zip
 #
 # The Windows counterpart of scripts/package.sh. The bundle carries everything but the NVIDIA
-# driver and Python: the engine and the tokenizer tool (QWFN_PORTABLE: AVX2 code, the libraries
+# driver and Python: the engine and the tokenizer tool (FTI_PORTABLE: AVX2 code, the libraries
 # next to the binaries), ggml/llama.cpp's DLLs from a portable build (GGML_NATIVE=OFF, every CPU
 # variant, CUDA architectures 75-120), the CUDA runtime DLLs NVIDIA lets applications redistribute
 # (cudart, cublas, cublasLt), the Visual C++ runtime (app-local, as Microsoft allows, so the user
@@ -15,17 +15,17 @@
 #
 # Inputs (environment variables):
 #   LLAMA_CPP_ROOT    llama.cpp source (ggml headers, vendor\)   default %USERPROFILE%\.unsloth\llama.cpp
-#   GGML_LIBS         the portable ggml/llama DLLs                 default %USERPROFILE%\.cache\qwfnfer-build\ggml\bin
+#   GGML_LIBS         the portable ggml/llama DLLs                 default %USERPROFILE%\.cache\ftinfer-build\ggml\bin
 #                     Built once from Unsloth's llama.cpp at commit ca14269 (README, "Building from
 #                     source"), library targets only, in the same developer prompt:
 #
-#                       cmake -S %USERPROFILE%\.unsloth\llama.cpp -B %USERPROFILE%\.cache\qwfnfer-build\ggml -G Ninja ^
+#                       cmake -S %USERPROFILE%\.unsloth\llama.cpp -B %USERPROFILE%\.cache\ftinfer-build\ggml -G Ninja ^
 #                         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON ^
 #                         -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON ^
 #                         -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;120" ^
 #                         -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF ^
 #                         -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF
-#                       cmake --build %USERPROFILE%\.cache\qwfnfer-build\ggml
+#                       cmake --build %USERPROFILE%\.cache\ftinfer-build\ggml
 #
 #   CUDA_PATH         the CUDA toolkit (its installer sets it); the runtime DLLs come from bin\x64
 #                     (CUDA 13) or bin
@@ -44,13 +44,13 @@ function Env-Or([string] $name, [string] $default) {
 }
 
 $LlamaRoot = Env-Or 'LLAMA_CPP_ROOT' (Join-Path $env:USERPROFILE '.unsloth\llama.cpp')
-$GgmlLibs  = Env-Or 'GGML_LIBS'      (Join-Path $env:USERPROFILE '.cache\qwfnfer-build\ggml\bin')
+$GgmlLibs  = Env-Or 'GGML_LIBS'      (Join-Path $env:USERPROFILE '.cache\ftinfer-build\ggml\bin')
 $Version   = Env-Or 'VERSION' ''
 # Native commands whose stderr is redirected go through cmd: Windows PowerShell 5.1 turns
 # redirected stderr into errors, and with ErrorActionPreference Stop those end the script.
 if (-not $Version -and (Get-Command git -ErrorAction SilentlyContinue)) { $Version = (cmd /c 'git describe --tags --always --dirty 2>nul') }
 if (-not $Version) { $Version = Get-Date -Format 'yyyyMMdd' }
-$Name  = 'qwfnfer-windows-x86_64-cuda'
+$Name  = 'ftinfer-windows-x86_64-cuda'
 $Out   = Join-Path 'dist' $Name
 $Build = 'build-portable-win'
 
@@ -65,21 +65,21 @@ if (-not (Test-Path (Join-Path $GgmlLibs 'ggml-cuda.dll'))) {
 if (-not $env:CUDA_PATH) { throw 'CUDA_PATH is not set: install the CUDA toolkit, or point CUDA_PATH at it' }
 
 Write-Host "== engine (portable build against $GgmlLibs)"
-cmd /c "cmake -S . -B $Build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQWFN_PORTABLE=ON `"-DLLAMA_CPP_ROOT=$LlamaRoot`" `"-DLLAMA_CPP_BUILD=$GgmlLibs`" > $Build.cmake.log 2>&1"
+cmd /c "cmake -S . -B $Build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFTI_PORTABLE=ON `"-DLLAMA_CPP_ROOT=$LlamaRoot`" `"-DLLAMA_CPP_BUILD=$GgmlLibs`" > $Build.cmake.log 2>&1"
 if ($LASTEXITCODE) { Get-Content "$Build.cmake.log" -Tail 20; throw 'cmake configure failed' }
-cmake --build $Build --target qwfn-server qwfn-tok qwfn-io-test
+cmake --build $Build --target fti-server fti-tok fti-io-test
 if ($LASTEXITCODE) { throw 'build failed' }
 
 # The io layer is the part of the engine that is different on Windows: a build whose reads are
 # wrong does not get packaged.
 Write-Host '== io layer tests'
-& (Join-Path $Build 'qwfn-io-test.exe') | Select-Object -Last 1
-if ($LASTEXITCODE) { throw "qwfn-io-test failed: run $Build\qwfn-io-test.exe for the details" }
+& (Join-Path $Build 'fti-io-test.exe') | Select-Object -Last 1
+if ($LASTEXITCODE) { throw "fti-io-test failed: run $Build\fti-io-test.exe for the details" }
 
 Write-Host "== bundle $Out"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force "$Out\bin", "$Out\tools\console" | Out-Null
-Copy-Item (Join-Path $Build 'qwfn-server.exe'), (Join-Path $Build 'qwfn-tok.exe') "$Out\bin\"
+Copy-Item (Join-Path $Build 'fti-server.exe'), (Join-Path $Build 'fti-tok.exe') "$Out\bin\"
 # ggml, its backends (the CPU one is several DLLs, one per ISA level) and llama
 Copy-Item (Join-Path $GgmlLibs 'ggml*.dll'), (Join-Path $GgmlLibs 'llama.dll') "$Out\bin\"
 
@@ -120,7 +120,7 @@ if ($missing) {
            "`n(the Visual C++ runtime comes from VCToolsRedistDir: run from a VS developer prompt)")
 }
 
-Copy-Item tools\qwfn_console.py, tools\qwfn_router.py "$Out\tools\"
+Copy-Item tools\fti_console.py, tools\fti_router.py "$Out\tools\"
 Copy-Item tools\console\index.html "$Out\tools\console\"
 Copy-Item README.md, LICENSE "$Out\"
 Set-Content -Path "$Out\VERSION" -Value $Version -Encoding ascii
@@ -128,32 +128,32 @@ Set-Content -Path "$Out\VERSION" -Value $Version -Encoding ascii
 # The launcher. The console opens on port 8090; the browser is pointed at it once it is up.
 $launcher = @'
 @echo off
-rem qwfnfer: the console at http://127.0.0.1:8090. Ctrl+C stops it and the server it started.
+rem ftinfer: the console at http://127.0.0.1:8090. Ctrl+C stops it and the server it started.
 rem Arguments go to the console: --start starts the last served model and tier right away.
 setlocal
 set "PY="
 where py >nul 2>nul && set "PY=py -3"
 if not defined PY where python >nul 2>nul && set "PY=python"
 if not defined PY (
-  echo qwfnfer needs Python 3: https://www.python.org/downloads/ ^(tick "Add python.exe to PATH"^)
+  echo ftinfer needs Python 3: https://www.python.org/downloads/ ^(tick "Add python.exe to PATH"^)
   exit /b 1
 )
 start "" /b cmd /c "ping -n 4 127.0.0.1 >nul & start "" http://127.0.0.1:8090"
-%PY% "%~dp0tools\qwfn_console.py" %*
+%PY% "%~dp0tools\fti_console.py" %*
 '@
-Set-Content -Path "$Out\qwfnfer.cmd" -Value $launcher -Encoding ascii
+Set-Content -Path "$Out\ftinfer.cmd" -Value $launcher -Encoding ascii
 
 $install = @"
-qwfnfer $Version -- Qwen3.8-Flash-Next on one 16 GB GPU (Windows 10/11 x64, NVIDIA)
+ftinfer $Version -- Qwen3.8-Flash-Next on one 16 GB GPU (Windows 10/11 x64, NVIDIA)
 
-1. Unzip anywhere and run:   qwfnfer.cmd
+1. Unzip anywhere and run:   ftinfer.cmd
    (opens the console at http://127.0.0.1:8090; needs Python 3 and an NVIDIA driver 580 or newer)
 2. Get the model once:       hf download unsloth/Qwen3.8-Flash-Next-GGUF --include "UD-Q4_K_XL/*" "mmproj-F16.gguf"
    (pip install -U huggingface_hub for the hf command; the console finds the files in the Hugging Face cache)
 3. Pick a tier (Chat, Agentic coding, Agentic coding+ or your own Custom one) and press Auto-tune & start:
    the console measures your drive, threads and memory, picks every flag, starts the server and verifies it.
    The endpoint is http://127.0.0.1:8080/v1. Model locations: add any folder that holds the shards.
-For full speed, in the NVIDIA Control Panel (Manage 3D settings, Program settings, add bin\qwfn-server.exe)
+For full speed, in the NVIDIA Control Panel (Manage 3D settings, Program settings, add bin\fti-server.exe)
 set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback", and turn on Hardware-accelerated GPU
 scheduling (Settings, System, Display, Graphics). README.md has the reasons.
 Everything the engine needs is in bin\ except the NVIDIA driver. See README.md.

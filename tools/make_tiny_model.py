@@ -5,7 +5,7 @@ routed and shared experts), at a few hundred thousand parameters, so the whole f
 in a fraction of a second on a CPU with no GPU and no 111 GB download.
 
 Both readers load it: the engine (model_index) and llama.cpp's own qwen4exp loader (so
-qwfn-refdump gives a reference to compare the engine's logits with). The shapes follow
+fti-refdump gives a reference to compare the engine's logits with). The shapes follow
 llama.cpp's load_arch_tensors for qwen4exp, scaled down; the metadata types follow what its
 loader accepts. The tokenizer is "none" with a vocab_size, plus a token list the engine counts.
 
@@ -72,7 +72,7 @@ def main():
     A = "qwen4exp."
     meta = [
         kv("general.architecture", T_STR, "qwen4exp"),
-        kv("general.name", T_STR, "qwfn tiny test model"),
+        kv("general.name", T_STR, "fti tiny test model"),
         kv(A + "context_length", T_U32, 4096),
         kv(A + "embedding_length", T_U32, E),
         kv(A + "block_count", T_U32, L),

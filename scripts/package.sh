@@ -118,7 +118,7 @@ echo "== bundle $OUT"
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/tools/console"
 cp build-portable/fti-server build-portable/fti-tok "$OUT/bin/"
 # real files under their sonames: a zip carries no symlinks
-for so in libggml-base.so.0 libggml.so.0 libllama.so.0 libggml-cuda.so; do cp -L "$GGML_LIBS/$so" "$OUT/bin/"; done
+for so in libggml-base.so.1 libggml.so.1 libllama.so.1 libggml-cuda.so; do cp -L "$GGML_LIBS/$so" "$OUT/bin/"; done
 for so in "$GGML_LIBS"/libggml-cpu-*.so; do cp -L "$so" "$OUT/bin/"; done
 for so in libcudart.so.13 libcublas.so.13 libcublasLt.so.13; do cp -L "$CUDA_LIBS/$so" "$OUT/bin/"; done
 for so in $RUNTIME_SOS; do cp -L "$RUNTIME_LIBS/$so" "$OUT/bin/"; done
@@ -148,7 +148,7 @@ floor=$(for f in "$OUT"/bin/*.so* "$OUT"/bin/fti-server; do objdump -T "$f" 2>/d
 echo "glibc floor of the bundle: $floor"; echo "${floor#GLIBC_}" > "$OUT/GLIBC"
 # grep finds nothing in a binary that imports no GLIBCXX at all, and pipefail would take the
 # whole build down with it, so every one of these is allowed to come back empty.
-cxxneed=$(for f in "$OUT"/bin/fti-server "$OUT"/bin/fti-tok "$OUT"/bin/libggml*.so* "$OUT"/bin/libllama.so.0; do objdump -T "$f" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; done | sort -V | uniq | tail -1)
+cxxneed=$(for f in "$OUT"/bin/fti-server "$OUT"/bin/fti-tok "$OUT"/bin/libggml*.so* "$OUT"/bin/libllama.so.1; do objdump -T "$f" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; done | sort -V | uniq | tail -1)
 cxxhave=$({ readelf -V "$OUT/bin/libstdc++.so.6" 2>/dev/null | grep -o "GLIBCXX_[0-9.]*" || true; } | sort -V | uniq | tail -1)
 if [ -n "$cxxneed" ] && [ "$(printf '%s\n%s\n' "$cxxneed" "$cxxhave" | sort -V | tail -1)" != "$cxxhave" ]; then
     echo "the bundled libstdc++ carries $cxxhave, but the engine and the ggml libraries want $cxxneed" >&2
@@ -207,7 +207,7 @@ PY
     rm -f "$OUT/note.bin"
 done
 v4=""; checked=""
-for so in fti-server fti-tok libggml-base.so.0 libggml.so.0 libllama.so.0 libggml-cuda.so $RUNTIME_SOS; do
+for so in fti-server fti-tok libggml-base.so.1 libggml.so.1 libllama.so.1 libggml-cuda.so $RUNTIME_SOS; do
     checked="$checked $so"
     if readelf -n "$OUT/bin/$so" 2>/dev/null | grep -qE "x86 ISA (needed|used):.*x86-64-v4"; then v4="$v4 $so"; fi
 done

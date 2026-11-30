@@ -7,7 +7,7 @@ one column runs on patch 18's wide kernel (a whole block per lane in two 16-byte
 columns: each lane loads a weight block once and dots it with every column's q8_1 block. Per column, the accumulation
 and the sub-group reduction are the one-column kernel's, so column c's result equals that kernel's for column c alone.
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 705e50bc3..c4441d6fe 100644
+index 705e50bc3..ff42e6692 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
 @@ -1121,6 +1121,72 @@ static void reorder_mul_mat_vec_q8_0_q8_1_wide_sycl(const void * vx, const void
@@ -83,7 +83,20 @@ index 705e50bc3..c4441d6fe 100644
  template <int ncols_dst>
  static void reorder_mul_mat_vec_q8_0_q8_1_sycl_ncols(
          const void * vx, const void * vy, float * dst,
-@@ -2361,7 +2427,16 @@ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tens
+@@ -2273,7 +2339,11 @@ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tens
+     const int64_t row_diff = row_high - row_low;
+ 
+ #ifdef GGML_SYCL_MMVQ_HAS_XMX
+-    if (ggml_sycl_mul_mat_vec_q_xmx(ctx.device, src0, dst, src0_dd_i, src1_ddq_i, dst_dd_i, row_diff, src1_ncols,
++    // patch 28: with GGML_SYCL_Q8W_NCOLS, 2-4-column q8_0 (the MTP verify step) stays on the wide kernel below, which
++    // patch 39's fused launch must match bit for bit; upstream's XMX kernel would otherwise take it first on Xe2
++    const bool q8w_ncols = src0->type == GGML_TYPE_Q8_0 && src1_ncols >= 2 && src1_ncols <= 4 &&
++                           ggml_sycl_q8w_enabled() && ggml_sycl_q8w_ncols_enabled();
++    if (!q8w_ncols && ggml_sycl_mul_mat_vec_q_xmx(ctx.device, src0, dst, src0_dd_i, src1_ddq_i, dst_dd_i, row_diff, src1_ncols,
+                                     src1_padded_col_size, stream)) {
+         return;
+     }
+@@ -2361,7 +2431,16 @@ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tens
              case GGML_TYPE_Q8_0:
                  if ((ggml_tensor_extra_gpu *) dst->src[0]->extra &&
                      ((ggml_tensor_extra_gpu *) dst->src[0]->extra)->optimized_feature.reorder) {

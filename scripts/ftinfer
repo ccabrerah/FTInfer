@@ -39,6 +39,6 @@ then
     open_browser; wait; exit 0
 fi
 # The bundle keeps its libraries next to the engine.
-[ -f "$HERE/bin/libggml-base.so.0" ] && export LD_LIBRARY_PATH="$HERE/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+[ -f "$HERE/bin/libggml-base.so.1" ] && export LD_LIBRARY_PATH="$HERE/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 open_browser
 exec python3 tools/fti_console.py "${args[@]}"

@@ -68,13 +68,13 @@ index b88ef53d9..fd01067d8 100644
              return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0, dst_t>;
          case GGML_TYPE_Q2_0:
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 1bd66fb31..ec258c4cc 100644
+index 1bd66fb31..9bc288e3e 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -882,6 +882,40 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
-         }
-     }
+@@ -884,6 +884,42 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
      return ctx->staging.data != nullptr;
+ }
+ 
 +// ---- Q2_0_SOA (see scripts/box/q2soa/apply_q2soa.py) ----
 +// A tensor's slices: blocks per 2-D slice, and how many slices. Writes and reads must cover whole slices, and the
 +// slices must be packed (the MUL_MAT_ID weights the engine builds, and 1-D transfer handles, are).
@@ -109,10 +109,12 @@ index 1bd66fb31..ec258c4cc 100644
 +        b[1] = slice[bps * 16 + j * 2 + 1];
 +        for (int k = 0; k < 16; k++) b[2 + k] = slice[j * 16 + k];
 +    });
- }
- 
++}
++
  static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
-@@ -921,6 +955,17 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+                                                 ggml_tensor *tensor,
+                                                 const void *data, size_t offset,
+@@ -921,6 +957,17 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
  
      auto stream = &(dpct::dev_mgr::instance().get_device(ctx->device).default_queue());
      SYCL_CHECK(CHECK_TRY_ERROR(dpct::dev_mgr::instance().get_device(ctx->device).queues_wait_and_throw()));
@@ -130,7 +132,7 @@ index 1bd66fb31..ec258c4cc 100644
  #ifndef _WIN32
      // Note: Use host buffer to save the data from mmap(), then copy to device. It's workaround for mmap() issue on PVC GPU.
      // This function will be called during load model from disk. Use memory buffer replace dynamic won't save more time and brings potential memory leak risk here.
-@@ -991,6 +1036,18 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
+@@ -991,6 +1038,18 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
      ggml_backend_sycl_buffer_context * ctx = ( ggml_backend_sycl_buffer_context *)buffer->context;
  
      ggml_sycl_set_device(ctx->device);
@@ -149,7 +151,7 @@ index 1bd66fb31..ec258c4cc 100644
      auto stream = dpct::dev_mgr::instance().get_device(ctx->device).default_queue();
  
      SYCL_CHECK(CHECK_TRY_ERROR(
-@@ -5152,7 +5209,8 @@ static bool can_use_xmx_batch(int device, const ggml_tensor * src0, const ggml_t
+@@ -5152,7 +5211,8 @@ static bool can_use_xmx_batch(int device, const ggml_tensor * src0, const ggml_t
  }
  
  static bool can_use_mul_mat_vec_q(int device, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
@@ -159,7 +161,7 @@ index 1bd66fb31..ec258c4cc 100644
             (src1->ne[1] <= MMVQ_MAX_BATCH_SIZE || can_use_xmx_batch(device, src0, src1));
  }
  
-@@ -5410,7 +5468,7 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5410,7 +5470,7 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      const ggml_tensor * wg = gate->src[0], * wu = up->src[0];
      const ggml_tensor * x  = gate->src[1], * ids = gate->src[2];
      if (up->src[1] != x || up->src[2] != ids) return false;                      // same input, same routing
@@ -168,7 +170,7 @@ index 1bd66fb31..ec258c4cc 100644
      if (ggml_backend_buffer_is_sycl_split(wg->buffer) || ggml_backend_buffer_is_sycl_split(wu->buffer)) return false;
      const ggml_tensor_extra_gpu * eg = static_cast<const ggml_tensor_extra_gpu *>(wg->extra);
      const ggml_tensor_extra_gpu * eu = static_cast<const ggml_tensor_extra_gpu *>(wu->extra);
-@@ -5431,7 +5489,8 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5431,7 +5491,8 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      ggml_sycl_pool_alloc<char> q8(ctx.pool(), (size_t) padded * sizeof(block_q8_1) / QK8_1);
      quantize_row_q8_1_sycl<quantize_q8_1>((const float *) x->data, q8.get(), (int) K, 1, padded, stream);
      ggml_sycl_mul_mat_vec_q2_0_moe_glu(wg->data, wu->data, q8.get(), (const int32_t *) ids->data, (float *) glu->data,
@@ -178,7 +180,7 @@ index 1bd66fb31..ec258c4cc 100644
      return true;
  }
  
-@@ -6636,6 +6695,16 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
+@@ -6636,6 +6697,16 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
      const queue_ptr stream = sycl_ctx->stream(sycl_ctx->device, 0);
@@ -195,7 +197,7 @@ index 1bd66fb31..ec258c4cc 100644
      SYCL_CHECK(CHECK_TRY_ERROR(
          (stream)->memcpy((char *)tensor->data + offset, data, size)));
  }
-@@ -6653,6 +6722,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
+@@ -6653,6 +6724,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
      GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor).c_str());
      GGML_SYCL_DEBUG(" size=%zu offset=%zu\n", size, offset);
      ggml_backend_sycl_context * sycl_ctx = (ggml_backend_sycl_context *)backend->context;
@@ -203,7 +205,7 @@ index 1bd66fb31..ec258c4cc 100644
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
-@@ -7898,6 +7968,18 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -7898,6 +7970,18 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
  }
  
  static bool ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {

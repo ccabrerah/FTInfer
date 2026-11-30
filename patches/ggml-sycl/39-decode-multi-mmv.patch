@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 6ddc4cd51..71d491d7f 100644
+index 2f88cf706..1bb7831d2 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -90,6 +90,8 @@ static bool fuse_addchain_views_on() { static const bool v = fuse3_env("GGML_SYC
@@ -11,7 +11,7 @@ index 6ddc4cd51..71d491d7f 100644
  
  static bool f3_single(const ggml_cgraph * g, int k) {
      return !(g->nodes[k]->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(g, k) == 1;
-@@ -7533,6 +7535,68 @@ static void glue_mask_kernel(dpct::queue_ptr q, const glue_mask & m) {
+@@ -7535,6 +7537,68 @@ static void glue_mask_kernel(dpct::queue_ptr q, const glue_mask & m) {
      });
  }
  
@@ -29,7 +29,7 @@ index 6ddc4cd51..71d491d7f 100644
 +    if (ggml_backend_buffer_is_sycl_split(src0->buffer) || ggml_backend_buffer_is_sycl_split(dst->buffer)) return false;
 +    if (ggml_get_op_params_i32(dst, 1) == GGML_HINT_SRC0_IS_HADAMARD) return false;
 +    // the path ggml_sycl_mul_mat takes for it alone
-+    if (g_ggml_sycl_prioritize_dmmv || can_use_dequantize_mul_mat_vec(src0, src1, dst) || !can_use_mul_mat_vec_q(src0, src1, dst)) return false;
++    if (g_ggml_sycl_prioritize_dmmv || can_use_dequantize_mul_mat_vec(src0, src1, dst) || !can_use_mul_mat_vec_q(ctx.device, src0, src1, dst)) return false;
 +    return should_reorder_tensor(ctx, dst) && ggml_sycl_supports_reorder_mmvq(src0->type);
 +}
 +
@@ -80,7 +80,7 @@ index 6ddc4cd51..71d491d7f 100644
  // match gated_delta_net + the strided cpy that scatters its state snapshots into the cache
  // (slot i -> rollback group i, slot 0 newest), so the kernel can write them and skip the cpy.
  // returns the number of following nodes to skip (0 = no fusion)
-@@ -7925,6 +7989,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7927,6 +7991,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              continue;
          }
  
@@ -97,7 +97,7 @@ index 6ddc4cd51..71d491d7f 100644
              i += 2;
              continue;
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 563d198ab..cd378415e 100644
+index 32661e9a6..c96d083e2 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
 @@ -1187,6 +1187,97 @@ static void reorder_mul_mat_vec_q8_0_q8_1_wide_ncols_sycl(const void * vx, const

@@ -84,7 +84,7 @@ if ! up "$server"; then
     [ $start_server -eq 1 ] || die "no server at $server; start one from the console (or drop --no-server)"
     if ! curl -s -m 2 "$console/api/status" >/dev/null 2>&1; then
         say "starting the console at $console with the last served model"
-        [ -f "$HERE/bin/libggml-base.so.0" ] && export LD_LIBRARY_PATH="$HERE/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        [ -f "$HERE/bin/libggml-base.so.1" ] && export LD_LIBRARY_PATH="$HERE/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         mkdir -p "$HOME/.cache/fti-console"
         (cd "$HERE" && setsid nohup python3 tools/fti_console.py --port "$console_port" --server-port "$server_port" --start \
             >"$HOME/.cache/fti-console/console.log" 2>&1 &)

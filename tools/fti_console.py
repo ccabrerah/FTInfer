@@ -887,7 +887,7 @@ def start_server(model, s):
         # uses the engine's own backend dir (~/.unsloth/llama.cpp/build/bin, the same place
         # fti::llama_backend_dir() looks) or an explicit FTI_BACKENDS.
         env = dict(os.environ); bindir = os.path.dirname(SERVER_BIN)
-        lib_name = "libggml-base.so.0" if os.name != "nt" else "ggml-base.dll"
+        lib_name = "libggml-base.so.1" if os.name != "nt" else "ggml-base.dll"
         cands = [bindir]
         if os.name == "nt":
             cands.append(os.path.join(os.environ.get("USERPROFILE") or os.environ.get("HOME") or "", ".unsloth", "llama.cpp", "build", "bin"))

@@ -2957,6 +2957,8 @@ int main(int argc, char ** argv) {
         // request's line; exact for requests that run one after another, blended when --timeshare interleaves them)
         static const bool req_profile = getenv("FTI_REQ_PROFILE") != nullptr;
         if (req_profile) {
+            static std::mutex prof_mu;   // requests can finish on different HTTP threads (--timeshare)
+            std::lock_guard<std::mutex> prof_lk(prof_mu);
             struct snap { double v[17]; uint64_t n[24]; };
             const auto & e = S.eng; const auto & c = e.cache_stats();
             const snap cur = {{e.t_prefill, e.t_pf_graphA, e.t_pf_moe, e.t_pf_read, e.t_decode, e.t_layerA, e.t_moe_gpu, e.t_moe_cpu,

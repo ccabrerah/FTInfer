@@ -115,6 +115,9 @@ public:
 
     // Offset within dst where the requested bytes actually begin.
     uint32_t payload_offset(uint64_t offset) const { return direct_ ? dio_pad(offset) : 0; }
+    // A readahead hint for [offset, offset+nbytes) of a shard: the page cache starts reading it, nothing waits (buffered mode;
+    // a no-op with O_DIRECT or on Windows)
+    void advise_willneed(int shard, uint64_t offset, uint64_t nbytes) const;
 
     // Cumulative counters, for the benchmark and the runtime stats line.
     uint64_t stat_reads = 0, stat_bytes = 0, stat_errors = 0, stat_short = 0;

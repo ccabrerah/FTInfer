@@ -75,6 +75,7 @@ struct expert_cache_stats {
     // bytes_from_disk by where the read was issued: a decode fetch's misses, a deferred miss read synchronously, a prompt
     // batch's misses (fetch_batch), the speculative prefetch
     uint64_t bytes_disk_fetch = 0, bytes_disk_now = 0, bytes_disk_batch = 0, bytes_disk_pf = 0;
+    uint64_t pf_hinted = 0;     // FTI_PF_ADMIT: predictions only hinted to the page cache (no slot taken)
     uint64_t cold_tier_reads = 0;
     uint64_t evictions = 0;
     uint64_t gpu_hits = 0;      // served from the VRAM tier
@@ -183,6 +184,9 @@ public:
         // Halve every expert counter after this many lookups, so an expert that
         // was hot early cannot pin a slot forever.
         uint64_t age_every = 1u << 16;
+        // FTI_PF_ADMIT: the prefetch evicts a resident only for an expert with more uses (ef) than it; otherwise
+        // the predicted expert's bytes are hinted to the page cache (io_engine::advise_willneed) and no slot changes
+        bool pf_admit = false;
     };
 
     bool init(const model_index * hot, const model_index * cold,

@@ -2048,6 +2048,18 @@ void expert_cache::prefetch_begin(const pf_set * sets, uint32_t n_sets) {
 
             const int32_t v = choose_victim(lp);
             if (v < 0) continue;
+            if (cfg_.pf_admit && lp.slot_expert[v] != SLOT_EMPTY && lp.ef[e] <= lp.ef[lp.slot_expert[v]]) {
+                // FTI_PF_ADMIT: a guess does not evict a resident used at least as often; warm the page cache instead
+                const bool hcold = cold_ != nullptr && !lp.hotw[e];
+                if (!hcold) {
+                    for (int q = 0; q < EXPERT_NPARTS; q++) {
+                        const byte_range br = hot_->expert_range(layer, e, (expert_part) q);
+                        if (br.valid()) io_pf_.advise_willneed(br.shard, br.offset, br.nbytes);
+                    }
+                    st_.pf_hinted++;
+                }
+                continue;
+            }
             if (lp.slot_expert[v] != SLOT_EMPTY) {
                 // A speculative block that never got used is pure waste; count it.
                 if (lp.slot_speculative[v]) st_.pf_wasted++;

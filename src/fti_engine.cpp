@@ -550,6 +550,15 @@ bool engine::init(const model_index * hot, const model_index * cold,
     ec_cfg.policy = cfg.evict_policy == 1 ? expert_cache::config::evict_policy::lfu
                   : cfg.evict_policy == 2 ? expert_cache::config::evict_policy::hybrid
                                           : expert_cache::config::evict_policy::lru;
+    // FTI_EVICT=lru|lfu|hybrid: the RAM tier's victim rule for the server too (fti-gen's --evict; the variable wins)
+    if (const char * ev = getenv("FTI_EVICT")) {
+        const std::string v(ev);
+        ec_cfg.policy = v == "lfu" ? expert_cache::config::evict_policy::lfu
+                      : v == "hybrid" ? expert_cache::config::evict_policy::hybrid : expert_cache::config::evict_policy::lru;
+    }
+    // FTI_PF_ADMIT=1: a predicted expert takes a RAM slot only when it has more (decayed) uses than the slot's victim;
+    // otherwise its bytes are only hinted to the page cache (no eviction for a guess)
+    ec_cfg.pf_admit = getenv("FTI_PF_ADMIT") != nullptr;
     if (!(cfg.use_gpu && cfg.vram_bytes > 0) || getenv("FTI_SEPARATE_STAGING")) ec_cfg.lend_bytes = 0;
 
     // What still has to fit on the device after the tier has taken its share:

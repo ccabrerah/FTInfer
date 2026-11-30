@@ -123,7 +123,7 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_IQ4_SOA` | 1 | 1 | VRAM tier's iq4_nl experts in the SOA layout (patch 17). |
 | `FTI_Q8_SOA` | 1 | 1 | VRAM tier's q8_0 experts in the SOA layout, read by patch 31's one-token MoE matvec (overlay v4's five Q8_0 expert-down layers: 2.15 -> 0.77 ms per verify step). |
 | `FTI_PREDICT_CUR2` | 1 | 1 | Predict layer L+1's routing from this layer's FFN-mix input through L+1's router (cheaper, as accurate). |
-| `FTI_RAM_EXCLUSIVE` | 1 | set by the deployment | Exclusive expert tiers: RAM holds what VRAM does not; a promotion reads the VRAM victim back into RAM. |
+| `FTI_RAM_EXCLUSIVE` | 1 / 0 | 1 (launcher) | Exclusive expert tiers: RAM holds what VRAM does not; a promotion reads the VRAM victim back into RAM. Without it the RAM tier mirrors VRAM residents. The engine treats any value as on; the launcher maps 0 to unset. |
 | `FTI_LEND_RESTORE` | 1 | 1 | After a streamed prompt (or an image's projector staging), read back the VRAM experts of the layers the prefill borrowed, hottest first, before the next decode. Without it, exclusive tiers leave those experts on disk and the reply refills them through misses. |
 | `FTI_LEND_RESTORE_MS` | ms | 3000 | The restore's time budget. |
 | `FTI_LEND_RESTORE_BATCH` | 1-64 | 32 | Experts per batched read in the restore. |
@@ -171,6 +171,8 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_SEPARATE_STAGING` | Prefill staging in its own VRAM instead of lent from the expert tier. |
 | `FTI_SWEEP_FILE_ONLY` | The prefill sweep reads every expert from the file, not from the RAM tier. |
 | `FTI_PAGEABLE_ARENA` / `FTI_PREFILL_PAGEABLE` | RAM tier / prefill staging in pageable instead of pinned memory. |
+| `FTI_EVICT=lru\|lfu\|hybrid` | The RAM tier's victim rule (fti-gen's `--evict`; the variable wins, any other value is lru). lfu evicts the expert with the fewest decayed uses (`ef`, halved every 65,536 lookups), so one-off misses and wrong guesses replace each other instead of the hot set; hybrid weighs uses 4x against recency. |
+| `FTI_PF_ADMIT=1` | The prefetch takes a RAM slot only for an expert with more decayed uses than the slot's victim; otherwise it asks the page cache to read the expert ahead (`POSIX_FADV_WILLNEED`, buffered reads only) and evicts nothing. |
 | `FTI_DIRECT_IO=1` | Expert, prefill and per-layer-embedding reads with O_DIRECT, bypassing the page cache (the default until 2026-11-30). Buffered is the default: RAM the tiers do not hold then caches the experts outside them; with O_DIRECT every miss, and every prompt batch's misses (which the tiers never admit), went to the NVMe again. |
 | `FTI_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
 | `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
@@ -300,4 +302,4 @@ Off unless set; details per patch in [B70-SYCL.md](B70-SYCL.md).
 | `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1` | set | Allow device allocations above the default per-allocation limit. |
 | `SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS=1` | set | Immediate command lists (lower launch latency). |
 | `KMP_BLOCKTIME=0` | set | OpenMP threads sleep at once after a parallel region (no spinning next to the GPU work). |
-| `NEOReadDebugKeys=1 EnableSharedSystemUsmSupport=0` | deployment | Shared-system USM off in the compute runtime (measured at no cost). |
+| `NEOReadDebugKeys=1 EnableSharedSystemUsmSupport=0` | launcher | Shared-system USM off in the compute runtime (measured at no cost). |

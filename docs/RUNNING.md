@@ -11,7 +11,6 @@ export FTI_B70_GSQ=$M/gsq-rco/Q2_0
 export FTI_B70_HEAD=$M/overlay/v4/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00008.gguf
 export FTI_B70_MTP=$M/mtp/mtp-q2-00001-of-00003.gguf
 export FTI_B70_DRAFT_VOCAB=$M/mtp/draft_vocab_lat60.bin
-export FTI_RAM_EXCLUSIVE=1 NEOReadDebugKeys=1 EnableSharedSystemUsmSupport=0
 sudo prlimit --memlock=unlimited --pid $$        # once per shell: the RAM tier is locked memory
 scripts/b70/fti-b70.sh --mmproj $M/gsq-rco/mmproj-Qwen3.8-Flash-Next-BF16.gguf \
   --vram 23 --ram 11 --prefix-cache 5 --timeshare 3 --quantum 30 --linger 1 --host 127.0.0.1 --port 8080

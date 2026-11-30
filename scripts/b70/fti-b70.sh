@@ -14,6 +14,11 @@ HEAD=${FTI_B70_HEAD:-$STOCK}                 # an overlay head (scripts/b70/buil
 set +u; source ${ONEAPI:-/opt/intel/oneapi/setvars.sh} --force >/dev/null 2>&1; set -u
 export FTI_GGML_BACKENDS=$LLAMA/build-sycl/bin FTI_REQUIRE_GPU=1 FTI_VOCAB_MODEL=$STOCK
 export ONEAPI_DEVICE_SELECTOR=level_zero:0 UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1 SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS=1
+export NEOReadDebugKeys=1 EnableSharedSystemUsmSupport=0                # shared-system USM off in the compute runtime (measured at no cost)
+# Exclusive expert tiers: RAM holds what VRAM does not, a promotion reads its VRAM victim back into RAM. Without it the RAM
+# tier mirrors VRAM residents and most of it is wasted (expert I/O 14.4 -> 2.4 ms/step when adopted). It used to be exported
+# by the deployment, not here, so a start through this launcher alone ran inclusive. FTI_RAM_EXCLUSIVE=0 turns it off.
+if [ "${FTI_RAM_EXCLUSIVE:-1}" = 0 ]; then unset FTI_RAM_EXCLUSIVE; else export FTI_RAM_EXCLUSIVE=1; fi
 export GGML_SYCL_FA_ONEDNN=1 GGML_SYCL_ENABLE_MKL_FA=0          # oneDNN flash attention
 export FTI_DEV_MASK=1 FTI_QSA_PACK=1 FTI_LOCK_HOST=1          # prefill inputs on the device; locked host memory
 export GGML_SYCL_FUSE_IDX=1                                      # prefill: the sparse-attention indexer's head sum as one kernel (patch 16)

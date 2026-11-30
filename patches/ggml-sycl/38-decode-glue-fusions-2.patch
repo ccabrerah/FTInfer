@@ -1,6 +1,8 @@
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 8ff110de4..6ddc4cd51 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -81,6 +81,10 @@
+@@ -86,6 +86,10 @@ static bool fuse_gate_bcast_on()     { static const bool v = fuse3_env("GGML_SYC
  static bool fuse_route_gather_on()   { static const bool v = fuse3_env("GGML_SYCL_FUSE_ROUTE_GATHER");   return v; }
  static bool fuse_predict_on()        { static const bool v = fuse3_env("GGML_SYCL_FUSE_PREDICT");        return v; }
  static bool fuse_addchain_views_on() { static const bool v = fuse3_env("GGML_SYCL_FUSE_ADDCHAIN_VIEWS"); return v; }
@@ -11,13 +13,10 @@
  
  static bool f3_single(const ggml_cgraph * g, int k) {
      return !(g->nodes[k]->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(g, k) == 1;
-@@ -6969,7 +6973,263 @@
-     if (glue_overlap(c, x) || glue_overlap(n2, x) || glue_overlap(c, as) || glue_overlap(n2, as) || glue_overlap(c, n2)) return -1;
-     if (ct && (glue_overlap(ct, x) || glue_overlap(ct, as) || glue_overlap(ct, c) || glue_overlap(ct, n2))) return -1;
-     *cpy = c; *cont = ct; *gr = n2;
-+    return j;
-+}
-+
+@@ -7273,6 +7277,262 @@ static int glue_predict_match(const ggml_cgraph * g, int i, int k, ggml_tensor *
+     return j;
+ }
+ 
 +// ---- decode glue fusions, round 2 (patch 38) ----
 +
 +// The index of node t in g (searching from `from` on), or -1.
@@ -193,7 +192,7 @@
 +    if (n < 2 || sc->src[0] != g->nodes[prev] || sc->type != GGML_TYPE_F32 || !ggml_is_contiguous(sc) || !ggml_are_same_shape(sc, c0)) return -1;
 +    for (int k = 0; k < n; k++) if (glue_overlap(sc, views[k])) return -1;
 +    *n_views = n;
-     return j;
++    return j;
 +}
 +
 +static void glue_pool(dpct::queue_ptr q, const ggml_tensor * const views[8], int n_views, ggml_tensor * sc) {
@@ -272,14 +271,15 @@
 +            for (int64_t e = it.get_local_id(0); e < n; e += GLUE_MASK_WG) od[e] = res[e];
 +        });
 +    });
- }
- 
++}
++
  // match gated_delta_net + the strided cpy that scatters its state snapshots into the cache
-@@ -7116,6 +7376,24 @@
-                                 (int) ggml_nelements(node), sycl_ctx->stream());
+ // (slot i -> rollback group i, slot 0 newest), so the kernel can write them and skip the cpy.
+ // returns the number of following nodes to skip (0 = no fusion)
+@@ -7435,6 +7695,24 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i++;
              continue;
-+        }
+         }
 +        if (node->op == GGML_OP_CONT && fuse_pool_on()) {
 +            const ggml_tensor * views[8] = {};
 +            int n_views = 0;
@@ -297,27 +297,30 @@
 +                i = mm.last;
 +                continue;
 +            }
-         }
++        }
          if (node->op == GGML_OP_CONT && fuse_route_gather_on()) {
              const int j = glue_route_match_a(cgraph, i);
-@@ -7231,6 +7509,14 @@
-             if (hit >= 0) {
-                 f3_moesum(sycl_ctx->stream(), node);
-                 g_moesum_pending[hit] = g_moesum_pending[--g_moesum_n];
-+                continue;
-+            }
-+        }
+             if (j > 0) {
+@@ -7558,6 +7836,14 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+                 continue;
+             }
+         }
 +        if (node->op == GGML_OP_CONCAT && fuse_conv_t_mode()) {
 +            glue_conv_t mc;
 +            if (glue_conv_t_match(cgraph, i, fuse_conv_t_mode(), mc)) {
 +                glue_conv_t_run(sycl_ctx->stream(), mc, fuse_conv_t_mode());
 +                i = mc.last;
-                 continue;
-             }
-         }
++                continue;
++            }
++        }
+         if (node->op == GGML_OP_CONCAT && fuse_conv_on()) {
+             int ic = -1, iv = -1;
+             const int is = f3_match_conv(cgraph, i, &ic, &iv);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 3aab02035..4614388f1 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4228,6 +4228,9 @@
+@@ -4714,6 +4714,9 @@ struct test_unary_mul : public test_case {
  //                 at them, the mask times the gate weights
  //   predict       the next-layer predictor: argsort's first k copied to f32, CONT, GET_ROWS of the scores at them
  //   addchain      a chain of ADDs with view nodes between them
@@ -327,7 +330,7 @@
  struct test_decode_glue : public test_case {
      const std::string pattern;
      const int64_t n, T;
-@@ -4301,6 +4304,54 @@
+@@ -4787,6 +4790,54 @@ struct test_decode_glue : public test_case {
              ggml_set_name(a, "out");
              return a;
          }
@@ -382,7 +385,7 @@
          GGML_ABORT("unknown pattern %s", pattern.c_str());
      }
  
-@@ -9814,7 +9865,15 @@
+@@ -12251,7 +12302,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_decode_glue("predict", 512, T, true));
          test_cases.emplace_back(new test_decode_glue("addchain", 2560, T));
          test_cases.emplace_back(new test_decode_glue("addchain", 2560, T, true));

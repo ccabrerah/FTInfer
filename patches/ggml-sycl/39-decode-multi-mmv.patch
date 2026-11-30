@@ -1,6 +1,8 @@
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 6ddc4cd51..71d491d7f 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -85,6 +85,8 @@
+@@ -90,6 +90,8 @@ static bool fuse_addchain_views_on() { static const bool v = fuse3_env("GGML_SYC
  static int  fuse_conv_t_mode()       { static const int  v = [] { const char * e = getenv("GGML_SYCL_FUSE_CONV_T"); const int m = e ? atoi(e) : 0; return m == 1 || m == 2 ? m : 0; }(); return v; }
  static bool fuse_pool_on()           { static const bool v = fuse3_env("GGML_SYCL_FUSE_POOL");           return v; }
  static bool fuse_mask_on()           { static const bool v = fuse3_env("GGML_SYCL_FUSE_MASK");           return v; }
@@ -9,12 +11,10 @@
  
  static bool f3_single(const ggml_cgraph * g, int k) {
      return !(g->nodes[k]->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(g, k) == 1;
-@@ -7230,8 +7232,70 @@
-             for (int64_t e = it.get_local_id(0); e < n; e += GLUE_MASK_WG) od[e] = res[e];
-         });
+@@ -7533,6 +7535,68 @@ static void glue_mask_kernel(dpct::queue_ptr q, const glue_mask & m) {
      });
-+}
-+
+ }
+ 
 +// GGML_SYCL_FUSE_MULTI_MMV (patch 39): two or three MUL_MATs, the next ones the loop runs, of reordered Q8_0 weights with
 +// the same K that read the same 2-4 activation columns (the engine puts a layer's projections of one input next to
 +// each other). Each would take the same path alone (no DMMV, MMVQ over the reorder layout, patch 28's 2-4-column
@@ -31,8 +31,8 @@
 +    // the path ggml_sycl_mul_mat takes for it alone
 +    if (g_ggml_sycl_prioritize_dmmv || can_use_dequantize_mul_mat_vec(src0, src1, dst) || !can_use_mul_mat_vec_q(src0, src1, dst)) return false;
 +    return should_reorder_tensor(ctx, dst) && ggml_sycl_supports_reorder_mmvq(src0->type);
- }
- 
++}
++
 +static int glue_mmv_match(ggml_backend_sycl_context & ctx, const ggml_cgraph * g, int i, int idx[3]) {
 +    ggml_tensor * a = g->nodes[i];
 +    const ggml_tensor * src1 = a->src[1];
@@ -80,7 +80,7 @@
  // match gated_delta_net + the strided cpy that scatters its state snapshots into the cache
  // (slot i -> rollback group i, slot 0 newest), so the kernel can write them and skip the cpy.
  // returns the number of following nodes to skip (0 = no fusion)
-@@ -7601,6 +7665,15 @@
+@@ -7925,6 +7989,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              continue;
          }
  
@@ -93,12 +93,14 @@
 +            }
 +        }
 +
-         if (node->op == GGML_OP_MUL_MAT && ggml_sycl_mul_mat_glu_mmvq_fused(*sycl_ctx, cgraph, i)) {
+         if (node->op == GGML_OP_MUL_MAT && ggml_sycl_mul_mat_glu_fused(*sycl_ctx, cgraph, i)) {
              i += 2;
              continue;
+diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
+index 563d198ab..cd378415e 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -1372,6 +1372,97 @@
+@@ -1187,6 +1187,97 @@ static void reorder_mul_mat_vec_q8_0_q8_1_wide_ncols_sycl(const void * vx, const
          });
  }
  
@@ -196,9 +198,11 @@
  template <int ncols_dst>
  static void reorder_mul_mat_vec_q8_0_q8_1_sycl_ncols(
          const void * vx, const void * vy, float * dst,
+diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
+index d493e7466..2b5efd26e 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
-@@ -63,6 +63,20 @@
+@@ -63,6 +63,20 @@ bool ggml_sycl_mul_mat_vec_q_id_reorder(
      size_t             src1_row_stride,
      dpct::queue_ptr    stream);
  
@@ -219,9 +223,11 @@
  // Fused dense-FFN GEMV: writes glu(gate . y, up . y) instead of the two mat-vec results.
  // vx / vgate must share shape, stride and reorder layout. Returns false if unhandled.
  bool ggml_sycl_mul_mat_vec_q_glu_reorder(
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 4614388f1..0ebeffd8f 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4239,6 +4239,8 @@
+@@ -4725,6 +4725,8 @@ struct test_decode_glue : public test_case {
      std::string op_desc(ggml_tensor * t) override { GGML_UNUSED(t); return "DECODE_GLUE"; }
      bool run_whole_graph() override { return true; }
      std::string vars() override { return VARS_TO_STR4(pattern, n, T, variant); }
@@ -230,13 +236,10 @@
  
      test_decode_glue(std::string pattern, int64_t n, int64_t T, bool variant = false)
          : pattern(std::move(pattern)), n(n), T(T), variant(variant) {}
-@@ -4349,6 +4351,23 @@
-             ggml_tensor * dpos = ggml_sub(ctx, cp, ggml_reshape_2d(ctx, np, 1, T));
-             ggml_tensor * ok   = ggml_step(ctx, ggml_scale_bias(ctx, dpos, -1.0f, 0.5f));
-             ggml_tensor * out  = ggml_cast(ctx, ggml_scale_bias(ctx, ok, 1000.0f, -1000.0f), GGML_TYPE_F16);
-+            ggml_set_name(out, "out");
-+            return out;
-+        }
+@@ -4838,6 +4840,23 @@ struct test_decode_glue : public test_case {
+             ggml_set_name(out, "out");
+             return out;
+         }
 +        if (pattern == "multi_mmv") {   // patch 39: q8_0 projections of one input next to each other (3, or 2 with variant)
 +            const int64_t rows[3] = { 96, 32, 64 };
 +            const int     nw      = variant ? 2 : 3;
@@ -251,10 +254,13 @@
 +            // collected right-nested: the graph runs the matvecs next to each other, then the collecting concats
 +            ggml_tensor * out = y[nw - 1];
 +            for (int k = nw - 2; k >= 0; k--) out = ggml_concat(ctx, y[k], out, 0);
-             ggml_set_name(out, "out");
-             return out;
-         }
-@@ -9874,6 +9893,11 @@
++            ggml_set_name(out, "out");
++            return out;
++        }
+         GGML_ABORT("unknown pattern %s", pattern.c_str());
+     }
+ 
+@@ -12311,6 +12330,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_decode_glue("mask", 2052, 4));   // 8208 elements: one work-group
      test_cases.emplace_back(new test_decode_glue("mask", 5000, 4));   // over GLUE_MASK_MAX: not fused

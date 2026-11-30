@@ -289,7 +289,7 @@ bool vision_encoder::load(const std::string & path, ggml_backend_t backend,
         ggml_tensor * k = ggml_new_tensor_3d(pc, GGML_TYPE_F16, d, n, h);
         ggml_tensor * v = ggml_new_tensor_3d(pc, GGML_TYPE_F16, d, n, h);
         ggml_tensor * o = ggml_flash_attn_ext(pc, q, k, v, nullptr, 1.0f / std::sqrt((float) d), 0.0f, 0.0f);
-        ggml_flash_attn_ext_set_prec(o, GGML_PREC_F32);
+        ggml_prec_set_acc(o, GGML_PREC_F32);
         use_fa_ = ggml_backend_supports_op(backend_, o);
         ggml_free(pc);
     }
@@ -517,7 +517,7 @@ bool vision_encoder::encode(const image_u8 & img, std::vector<float> & out,
             ggml_tensor * k = ggml_cast(c, ggml_permute(c, K, 0, 2, 1, 3), GGML_TYPE_F16);
             ggml_tensor * v = ggml_cast(c, ggml_permute(c, V, 0, 2, 1, 3), GGML_TYPE_F16);
             kqv = ggml_flash_attn_ext(c, q, k, v, nullptr, kq_scale, 0.0f, 0.0f);   // [d,head,pos]
-            ggml_flash_attn_ext_set_prec(kqv, GGML_PREC_F32);
+            ggml_prec_set_acc(kqv, GGML_PREC_F32);
             kqv = ggml_reshape_2d(c, kqv, n_embd, n_pos);
         } else {
             // The CPU's tiled GEMM wants the reduction length a multiple of 16

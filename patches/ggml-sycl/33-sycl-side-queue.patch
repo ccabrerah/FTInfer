@@ -5,9 +5,8 @@ Every ggml-sycl backend of a device runs on the device's one default queue, so a
 backend still waits behind the first one's kernels. The side backend gets its own in-order queue in the same SYCL
 context (device buffers shared); its set/get_tensor_async and synchronize() are independent of the default queue.
 For the engine's expert promotions: their copies run beside the layer's kernels instead of after them.
-
 diff --git a/ggml/include/ggml-sycl.h b/ggml/include/ggml-sycl.h
-index 1e353ff..ff24fd5 100644
+index 1e353ffa3..ff24fd574 100644
 --- a/ggml/include/ggml-sycl.h
 +++ b/ggml/include/ggml-sycl.h
 @@ -20,6 +20,10 @@ extern "C" {
@@ -22,10 +21,10 @@ index 1e353ff..ff24fd5 100644
  // devide buffer
  GGML_BACKEND_API ggml_backend_buffer_type_t ggml_backend_sycl_buffer_type(int device);
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 99f0e4a..5cc91e5 100644
+index e6964695a..b66e5f068 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -8122,6 +8122,9 @@ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, cons
+@@ -8790,6 +8790,9 @@ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, cons
      if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
          return (void *)ggml_backend_sycl_split_buffer_type;
      }
@@ -35,7 +34,7 @@ index 99f0e4a..5cc91e5 100644
  
      // Tensor parallelism (--split-mode tensor) entry points.
      if (strcmp(name, "ggml_backend_comm_init") == 0) {
-@@ -8221,4 +8224,16 @@ ggml_backend_t ggml_backend_sycl_init(int device) {
+@@ -8901,4 +8904,16 @@ ggml_backend_t ggml_backend_sycl_init(int device) {
      return sycl_backend;
  }
  

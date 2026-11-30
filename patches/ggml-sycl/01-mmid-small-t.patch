@@ -1,9 +1,9 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 6759af0..df0aae4 100644
+index 8dfcebf41..11707d8ba 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5518,6 +5518,12 @@ static void mmid_counting_sort_rows(
-     }
+@@ -5759,6 +5759,12 @@ static bool ggml_sycl_mul_mat_id_device_sched_eligible(const ggml_tensor * dst)
+            src1->nb[1] == sizeof(float)*src1->ne[0] && dst->nb[1] == sizeof(float)*dst->ne[0];
  }
  
 +// GGML_SYCL_MMID_SMALL_T=1 (patch 01): a MUL_MAT_ID of up to 8 tokens runs the fused one-token kernel per token
@@ -15,7 +15,7 @@ index 6759af0..df0aae4 100644
  static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
                                   ggml_tensor *dst) try {
      scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/3);
-@@ -5537,6 +5543,26 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
+@@ -5778,6 +5784,26 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
          if (ggml_sycl_mul_mat_id_mmvq_fused(ctx, src0, src1, ids, dst)) {
              return;
          }
@@ -40,5 +40,5 @@ index 6759af0..df0aae4 100644
 +            return;
 +        }
      }
+     GGML_ASSERT(!ggml_sycl_mul_mat_id_should_use_mmvq(dst));
  
-     // The per-expert loop below reads the experts in whatever layout they have: reorder MXFP4 here as well, so prompt processing does not depend on a single-token decode having run first.

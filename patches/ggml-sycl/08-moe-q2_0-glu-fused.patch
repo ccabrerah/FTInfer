@@ -1,10 +1,10 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index bd11b40..03e97c0 100644
+index ecf3343cb..1bd66fb31 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5240,6 +5240,53 @@ static bool ggml_sycl_mul_mat_glu_mmvq_plain(ggml_backend_sycl_context & ctx, gg
-                                              /*stride_col_dst=*/(int) glu->ne[0], stream);
+@@ -5388,6 +5388,53 @@ static bool ggml_sycl_mul_mat_glu_dmmv_esimd(ggml_backend_sycl_context & ctx, gg
  }
+ #endif
  
 +// Fused {MUL_MAT_ID(gate), MUL_MAT_ID(up), GLU(swiglu)} for q2_0 experts at one token (GGML_SYCL_MOE_Q2W=1).
 +// One q8_1 quantization of the shared input and one kernel writing the GLU's output; declines (returns
@@ -55,8 +55,8 @@ index bd11b40..03e97c0 100644
 +
  // Fused dense-FFN mat-vec for the {mul_mat(gate), mul_mat(up), GLU} subgraph at node_idx.
  // Returns false if it declined, in which case the caller runs the three nodes normally.
- static bool ggml_sycl_mul_mat_glu_mmvq_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
-@@ -6563,6 +6610,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+ static bool ggml_sycl_mul_mat_glu_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
+@@ -6881,6 +6928,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              continue;
          }
  
@@ -69,10 +69,10 @@ index bd11b40..03e97c0 100644
          if (!ok) {
              GGML_LOG_ERROR("%s: error: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 6da35f9..946126f 100644
+index b037aa4f4..8e8046fef 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3141,6 +3141,85 @@ static bool ggml_sycl_moe_q2w_enabled() {
+@@ -2879,6 +2879,85 @@ static bool ggml_sycl_moe_q2w_enabled() {
      return v;
  }
  
@@ -159,11 +159,11 @@ index 6da35f9..946126f 100644
      enum ggml_type     src0_type,
      const void *       vx_base,
 diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
-index 3a0ef07..24f5a91 100644
+index e372d50ba..9e711a832 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
-@@ -100,3 +100,9 @@ bool ggml_sycl_mul_mat_vec_q_glu_plain(
-     dpct::queue_ptr    stream);
+@@ -121,3 +121,9 @@ bool ggml_sycl_mul_mat_vec_q_id_supports_type(enum ggml_type src0_type);
+ bool ggml_sycl_mul_mat_vec_q_id_reorder_supports_type(enum ggml_type src0_type);
  
  #endif // GGML_SYCL_MMVQ_HPP
 +

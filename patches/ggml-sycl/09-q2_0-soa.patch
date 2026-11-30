@@ -1,19 +1,19 @@
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index c37ba94..43db82e 100644
+index 80eb71f28..4139a2c91 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -430,7 +430,8 @@ extern "C" {
-         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
+@@ -260,7 +260,8 @@ extern "C" {
          GGML_TYPE_Q1_0    = 41,
          GGML_TYPE_Q2_0    = 42,
--        GGML_TYPE_COUNT   = 43,
-+        GGML_TYPE_Q2_0_SOA = 43, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
-+        GGML_TYPE_COUNT   = 44,
+         GGML_TYPE_F8_E4M3 = 43,
+-        GGML_TYPE_COUNT   = 44,
++        GGML_TYPE_Q2_0_SOA = 44, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
++        GGML_TYPE_COUNT   = 45,
      };
  
      // [TAG_GGML_PREC]
 diff --git a/ggml/src/ggml-sycl/convert.cpp b/ggml/src/ggml-sycl/convert.cpp
-index 08eca7a..91e2980 100644
+index b88ef53d9..fd01067d8 100644
 --- a/ggml/src/ggml-sycl/convert.cpp
 +++ b/ggml/src/ggml-sycl/convert.cpp
 @@ -44,6 +44,41 @@ static void dequantize_block_sycl(const void *__restrict__ vx,
@@ -58,32 +58,23 @@ index 08eca7a..91e2980 100644
  template <typename dst_t>
  static void dequantize_row_q2_K_sycl(const void *vx, dst_t *y, const int64_t k,
                                       dpct::queue_ptr stream) {
-@@ -692,6 +727,8 @@ static void convert_unary_sycl(const void * vx, dst_t * y, const int64_t k, dpct
- 
- to_fp16_sycl_t ggml_get_to_fp16_sycl(ggml_type type, ggml_tensor * dst) {
+@@ -672,6 +707,8 @@ static bool is_reordered_src0(const ggml_tensor * dst) {
+ template <typename dst_t>
+ static to_t_sycl_t<dst_t> ggml_get_dequant_sycl(ggml_type type, ggml_tensor * dst) {
      switch (type) {
 +        case GGML_TYPE_Q2_0_SOA:
 +            return dequantize_q2_0_soa_sycl;
          case GGML_TYPE_Q1_0:
-             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
-         case GGML_TYPE_Q2_0:
-@@ -795,6 +832,8 @@ to_fp16_sycl_t ggml_get_to_fp16_sycl(ggml_type type, ggml_tensor * dst) {
- 
- to_fp32_sycl_t ggml_get_to_fp32_sycl(ggml_type type, ggml_tensor *dst) {
-     switch (type) {
-+        case GGML_TYPE_Q2_0_SOA:
-+            return dequantize_q2_0_soa_sycl;
-         case GGML_TYPE_Q1_0:
-             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0, dst_t>;
          case GGML_TYPE_Q2_0:
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 03e97c0..69f1b4d 100644
+index 1bd66fb31..ec258c4cc 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -807,6 +807,42 @@ catch (sycl::exception const &exc) {
-   std::exit(1);
- }
- 
+@@ -882,6 +882,40 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
+         }
+     }
+     return ctx->staging.data != nullptr;
 +// ---- Q2_0_SOA (see scripts/box/q2soa/apply_q2soa.py) ----
 +// A tensor's slices: blocks per 2-D slice, and how many slices. Writes and reads must cover whole slices, and the
 +// slices must be packed (the MUL_MAT_ID weights the engine builds, and 1-D transfer handles, are).
@@ -118,12 +109,10 @@ index 03e97c0..69f1b4d 100644
 +        b[1] = slice[bps * 16 + j * 2 + 1];
 +        for (int k = 0; k < 16; k++) b[2 + k] = slice[j * 16 + k];
 +    });
-+}
-+
+ }
+ 
  static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
-                                                 ggml_tensor *tensor,
-                                                 const void *data, size_t offset,
-@@ -852,6 +888,17 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+@@ -921,6 +955,17 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
  
      auto stream = &(dpct::dev_mgr::instance().get_device(ctx->device).default_queue());
      SYCL_CHECK(CHECK_TRY_ERROR(dpct::dev_mgr::instance().get_device(ctx->device).queues_wait_and_throw()));
@@ -141,7 +130,7 @@ index 03e97c0..69f1b4d 100644
  #ifndef _WIN32
      // Note: Use host buffer to save the data from mmap(), then copy to device. It's workaround for mmap() issue on PVC GPU.
      // This function will be called during load model from disk. Use memory buffer replace dynamic won't save more time and brings potential memory leak risk here.
-@@ -879,6 +926,18 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
+@@ -991,6 +1036,18 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
      ggml_backend_sycl_buffer_context * ctx = ( ggml_backend_sycl_buffer_context *)buffer->context;
  
      ggml_sycl_set_device(ctx->device);
@@ -160,17 +149,17 @@ index 03e97c0..69f1b4d 100644
      auto stream = dpct::dev_mgr::instance().get_device(ctx->device).default_queue();
  
      SYCL_CHECK(CHECK_TRY_ERROR(
-@@ -5081,7 +5140,8 @@ static bool can_use_dequantize_mul_mat_vec(const ggml_tensor * src0, const ggml_
+@@ -5152,7 +5209,8 @@ static bool can_use_xmx_batch(int device, const ggml_tensor * src0, const ggml_t
  }
  
- static bool can_use_mul_mat_vec_q(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+ static bool can_use_mul_mat_vec_q(int device, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
 -    return ggml_is_quantized(src0->type) && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
 +    return ggml_is_quantized(src0->type) && src0->type != GGML_TYPE_Q2_0_SOA &&
 +           src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
-            src1->ne[1] <= MMVQ_MAX_BATCH_SIZE;
+            (src1->ne[1] <= MMVQ_MAX_BATCH_SIZE || can_use_xmx_batch(device, src0, src1));
  }
  
-@@ -5262,7 +5322,7 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5410,7 +5468,7 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      const ggml_tensor * wg = gate->src[0], * wu = up->src[0];
      const ggml_tensor * x  = gate->src[1], * ids = gate->src[2];
      if (up->src[1] != x || up->src[2] != ids) return false;                      // same input, same routing
@@ -179,7 +168,7 @@ index 03e97c0..69f1b4d 100644
      if (ggml_backend_buffer_is_sycl_split(wg->buffer) || ggml_backend_buffer_is_sycl_split(wu->buffer)) return false;
      const ggml_tensor_extra_gpu * eg = static_cast<const ggml_tensor_extra_gpu *>(wg->extra);
      const ggml_tensor_extra_gpu * eu = static_cast<const ggml_tensor_extra_gpu *>(wu->extra);
-@@ -5283,7 +5343,8 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5431,7 +5489,8 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      ggml_sycl_pool_alloc<char> q8(ctx.pool(), (size_t) padded * sizeof(block_q8_1) / QK8_1);
      quantize_row_q8_1_sycl<quantize_q8_1>((const float *) x->data, q8.get(), (int) K, 1, padded, stream);
      ggml_sycl_mul_mat_vec_q2_0_moe_glu(wg->data, wu->data, q8.get(), (const int32_t *) ids->data, (float *) glu->data,
@@ -189,7 +178,7 @@ index 03e97c0..69f1b4d 100644
      return true;
  }
  
-@@ -6341,6 +6402,16 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
+@@ -6636,6 +6695,16 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
      const queue_ptr stream = sycl_ctx->stream(sycl_ctx->device, 0);
@@ -206,7 +195,7 @@ index 03e97c0..69f1b4d 100644
      SYCL_CHECK(CHECK_TRY_ERROR(
          (stream)->memcpy((char *)tensor->data + offset, data, size)));
  }
-@@ -6358,6 +6429,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
+@@ -6653,6 +6722,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
      GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor).c_str());
      GGML_SYCL_DEBUG(" size=%zu offset=%zu\n", size, offset);
      ggml_backend_sycl_context * sycl_ctx = (ggml_backend_sycl_context *)backend->context;
@@ -214,7 +203,7 @@ index 03e97c0..69f1b4d 100644
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
-@@ -7286,6 +7358,18 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -7898,6 +7968,18 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
  }
  
  static bool ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
@@ -234,10 +223,10 @@ index 03e97c0..69f1b4d 100644
      GGML_SYCL_DEBUG("[SYCL] call %s op->op=%s op->type=%s -> %s\n", __func__, ggml_op_name(op->op),
                      ggml_type_name(op->type), res ? "true" : "false");
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 946126f..29f5fd5 100644
+index 8e8046fef..772c85301 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3052,7 +3052,27 @@ static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
+@@ -2790,7 +2790,27 @@ static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
      return (int) ((q & 0x3u) | (((q >> 2) & 0x3u) << 8) | (((q >> 4) & 0x3u) << 16) | (((q >> 6) & 0x3u) << 24));
  }
  
@@ -266,7 +255,7 @@ index 946126f..29f5fd5 100644
  static void mul_mat_vec_q2_0_moe_wide(
      const void * __restrict__ vx_base, const void * __restrict__ vy_base,
      float * __restrict__ dst_base, const int32_t * __restrict__ ids_dev,
-@@ -3074,14 +3094,10 @@ static void mul_mat_vec_q2_0_moe_wide(
+@@ -2812,14 +2832,10 @@ static void mul_mat_vec_q2_0_moe_wide(
      const int blocks_per_row = ncols / QK2_0;
      float acc = 0.0f;
      if (row < nrows) {
@@ -283,7 +272,7 @@ index 946126f..29f5fd5 100644
              const block_q8_1 * y0 = y + 2 * b;
              const block_q8_1 * y1 = y0 + 1;
              const int * u0 = (const int *) y0->qs;
-@@ -3097,7 +3113,6 @@ static void mul_mat_vec_q2_0_moe_wide(
+@@ -2835,7 +2851,6 @@ static void mul_mat_vec_q2_0_moe_wide(
              }
              const sycl::float2 ds0 = y0->ds.convert<float, sycl::rounding_mode::automatic>();
              const sycl::float2 ds1 = y1->ds.convert<float, sycl::rounding_mode::automatic>();
@@ -291,7 +280,7 @@ index 946126f..29f5fd5 100644
              acc += d * ((s0 * ds0.x() - ds0.y()) + (s1 * ds1.x() - ds1.y()));
          }
      }
-@@ -3115,7 +3130,7 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -2853,7 +2868,7 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
      const void * vx_base, const void * vy, const int32_t * ids_dev,
      float * dst_base, const int ncols, const int nrows, const int n_experts_used,
      const size_t expert_weight_stride, const size_t dst_row_stride,
@@ -300,7 +289,7 @@ index 946126f..29f5fd5 100644
      const int blocks_per_row = ncols / QK2_0;
      constexpr int SG_PER_WG = 4;   // subgroups per work-group
      auto go = [&](auto lpr_tag) {
-@@ -3127,7 +3142,9 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -2865,7 +2880,9 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
          stream->submit([&](sycl::handler & cgh) {
              cgh.parallel_for(sycl::nd_range<3>(block_nums * block_dims, block_dims),
                  [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
@@ -311,7 +300,7 @@ index 946126f..29f5fd5 100644
                          expert_weight_stride, dst_row_stride, src1_row_stride, item);
                  });
          });
-@@ -3143,11 +3160,7 @@ static bool ggml_sycl_moe_q2w_enabled() {
+@@ -2881,11 +2898,7 @@ static bool ggml_sycl_moe_q2w_enabled() {
  
  
  // ---- fused gate + up + SwiGLU, q2_0 MoE, one token (see apply_moeglu.py) ----
@@ -324,7 +313,7 @@ index 946126f..29f5fd5 100644
      const block_q8_1 * y1 = y0 + 1;
      const int * u0 = (const int *) y0->qs;
      const int * u1 = (const int *) y1->qs;
-@@ -3158,10 +3171,10 @@ static __dpct_inline__ float q2_0_block_dot(const block_q2_0 * bx, const block_q
+@@ -2896,10 +2909,10 @@ static __dpct_inline__ float q2_0_block_dot(const block_q2_0 * bx, const block_q
      for (int k = 0; k < 8; k++) s1 = dpct::dp4a(q2_0_expand_byte((w[2 + k / 4] >> (8 * (k % 4))) & 0xFFu), u1[k], s1);
      const sycl::float2 ds0 = y0->ds.convert<float, sycl::rounding_mode::automatic>();
      const sycl::float2 ds1 = y1->ds.convert<float, sycl::rounding_mode::automatic>();
@@ -337,7 +326,7 @@ index 946126f..29f5fd5 100644
  static void mul_mat_vec_q2_0_moe_glu_wide(
      const void * __restrict__ vx_gate, const void * __restrict__ vx_up, const void * __restrict__ vy,
      float * __restrict__ dst_base, const int32_t * __restrict__ ids_dev, const int ncols, const int nrows,
-@@ -3178,11 +3191,15 @@ static void mul_mat_vec_q2_0_moe_glu_wide(
+@@ -2916,11 +2929,15 @@ static void mul_mat_vec_q2_0_moe_glu_wide(
      const int blocks_per_row = ncols / QK2_0;
      float g = 0.0f, u = 0.0f;
      if (row < nrows) {
@@ -357,7 +346,7 @@ index 946126f..29f5fd5 100644
          }
      }
  #pragma unroll
-@@ -3199,7 +3216,8 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
+@@ -2937,7 +2954,8 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
  
  void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up, const void * vy, const int32_t * ids_dev,
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
@@ -367,7 +356,7 @@ index 946126f..29f5fd5 100644
      const int blocks_per_row = ncols / QK2_0;
      constexpr int SG_PER_WG = 4;
      auto go = [&](auto lpr_tag) {
-@@ -3211,7 +3229,9 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
+@@ -2949,7 +2967,9 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
          stream->submit([&](sycl::handler & cgh) {
              cgh.parallel_for(sycl::nd_range<3>(block_nums * block_dims, block_dims),
                  [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
@@ -378,7 +367,7 @@ index 946126f..29f5fd5 100644
                          stride_gate, stride_up, dst_row_stride, item);
                  });
          });
-@@ -3259,6 +3279,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -3000,6 +3020,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;
@@ -391,10 +380,10 @@ index 946126f..29f5fd5 100644
              if (ggml_sycl_moe_q2w_enabled() && ncols % QK2_0 == 0) {
                  launch_mul_mat_vec_q2_0_moe_wide(vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
 diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
-index 24f5a91..146a6c1 100644
+index 9e711a832..2d16fc4c6 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
-@@ -105,4 +105,5 @@ bool ggml_sycl_mul_mat_vec_q_glu_plain(
+@@ -126,4 +126,5 @@ bool ggml_sycl_mul_mat_vec_q_id_reorder_supports_type(enum ggml_type src0_type);
  bool ggml_sycl_moe_q2w_on();
  void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up, const void * vy, const int32_t * ids_dev,
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
@@ -402,10 +391,10 @@ index 24f5a91..146a6c1 100644
 +                                        size_t stride_gate, size_t stride_up, size_t dst_row_stride, dpct::queue_ptr stream,
 +                                        bool soa = false);
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 01dc8d0..fe5add6 100644
+index 6a0835b62..b8244934a 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -701,6 +701,12 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+@@ -699,6 +699,12 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
          .to_float                 = (ggml_to_float_t) dequantize_row_q2_0,
          .from_float_ref           = (ggml_from_float_t) quantize_row_q2_0_ref,
      },

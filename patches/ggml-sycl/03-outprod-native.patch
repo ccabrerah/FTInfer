@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-sycl/outprod.cpp b/ggml/src/ggml-sycl/outprod.cpp
-index 8d10dad..257fc8f 100644
+index 8d10dad8c..257fc8f97 100644
 --- a/ggml/src/ggml-sycl/outprod.cpp
 +++ b/ggml/src/ggml-sycl/outprod.cpp
 @@ -47,6 +47,48 @@ void ggml_sycl_op_out_prod(ggml_backend_sycl_context& ctx, ggml_tensor* dst) {

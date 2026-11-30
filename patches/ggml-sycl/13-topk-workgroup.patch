@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 089df52..b45d1db 100644
+index 6ed2a731b..ddc2d544b 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -68,6 +68,7 @@
+@@ -73,6 +73,7 @@
  #include "ggml-sycl/norm.hpp"
  #include "ggml-sycl/mmvw.hpp"
  #include "ggml-sycl/sdattn.hpp"
@@ -10,7 +10,7 @@ index 089df52..b45d1db 100644
  #include "ggml-sycl/presets.hpp"
  #include "ggml-sycl/quantize.hpp"
  #include "ggml-sycl/repeat_back.hpp"
-@@ -6583,6 +6584,30 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -6893,6 +6894,30 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i += nodes_to_skip;
              continue;
          }
@@ -42,7 +42,7 @@ index 089df52..b45d1db 100644
          if (node->op == GGML_OP_GET_ROWS && ggml_sycl_sparse_decode_attn_fused(*sycl_ctx, cgraph, i)) {
              i += 8;
 diff --git a/ggml/src/ggml-sycl/topk-moe.cpp b/ggml/src/ggml-sycl/topk-moe.cpp
-index a0e9b95..d6173f0 100644
+index 53912b091..09a69b945 100644
 --- a/ggml/src/ggml-sycl/topk-moe.cpp
 +++ b/ggml/src/ggml-sycl/topk-moe.cpp
 @@ -6,6 +6,7 @@
@@ -68,7 +68,7 @@ index a0e9b95..d6173f0 100644
              launch_topk_moe<1>(stream, logits_d, weights_d, ids_d, n_rows, n_expert_used, clamp_val, scale_val,
 diff --git a/ggml/src/ggml-sycl/topkwg.cpp b/ggml/src/ggml-sycl/topkwg.cpp
 new file mode 100644
-index 0000000..c86ab4c
+index 000000000..c86ab4cd7
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/topkwg.cpp
 @@ -0,0 +1,146 @@
@@ -220,7 +220,7 @@ index 0000000..c86ab4c
 +}
 diff --git a/ggml/src/ggml-sycl/topkwg.hpp b/ggml/src/ggml-sycl/topkwg.hpp
 new file mode 100644
-index 0000000..4b07fe2
+index 000000000..4b07fe24a
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/topkwg.hpp
 @@ -0,0 +1,11 @@

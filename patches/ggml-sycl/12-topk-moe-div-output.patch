@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/topk-moe.cpp b/ggml/src/ggml-sycl/topk-moe.cpp
-index 78574c4..a0e9b95 100644
+index 3dd92d261..53912b091 100644
 --- a/ggml/src/ggml-sycl/topk-moe.cpp
 +++ b/ggml/src/ggml-sycl/topk-moe.cpp
-@@ -571,7 +571,8 @@ int ggml_sycl_fuse_topk_moe(ggml_backend_sycl_context & ctx, ggml_cgraph * cgrap
+@@ -570,7 +570,8 @@ int ggml_sycl_fuse_topk_moe(ggml_backend_sycl_context & ctx, ggml_cgraph * cgrap
      const ggml_tensor * scale   = nullptr;
  
      std::vector<ggml_op> ops;
@@ -12,7 +12,7 @@ index 78574c4..a0e9b95 100644
  
      if (!args.delayed_softmax) {
          const ggml_op gating_op = args.sigmoid ? GGML_OP_UNARY : GGML_OP_SOFT_MAX;
-@@ -591,9 +592,20 @@ int ggml_sycl_fuse_topk_moe(ggml_backend_sycl_context & ctx, ggml_cgraph * cgrap
+@@ -590,9 +591,20 @@ int ggml_sycl_fuse_topk_moe(ggml_backend_sycl_context & ctx, ggml_cgraph * cgrap
          weights      = cgraph->nodes[i + (int) ops.size() - 1];
          out_nodes[1] = i + (int) ops.size() - 1;
  

@@ -4,14 +4,13 @@ Subject: [PATCH 32] ggml-sycl: GGML_SYCL_Q2_LPR, lanes per row of the one-token 
 The wide q2_0 MoE matvec and the fused gate/up/SwiGLU take 16 lanes per row for rows of 16 or more blocks. An expert
 gate/up row here is 40 blocks: 16 lanes run 3 steps with 8 lanes idle in the last. GGML_SYCL_Q2_LPR=16|8|4 forces the
 lanes per row (8: 5 full steps, 2 rows per sub-group) for tuning; the default is unchanged.
-
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 812037c..0b3e3d6 100644
+index 63602b992..563d198ab 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3181,6 +3181,11 @@ static void launch_mul_mat_vec_q_moe(
+@@ -2919,6 +2919,11 @@ bool ggml_sycl_mul_mat_vec_q_id_reorder_supports_type(enum ggml_type src0_type)
+     }
  }
- 
  
 +static int ggml_sycl_q2_lpr() {
 +    static const int v = [] { const char * e = getenv("GGML_SYCL_Q2_LPR"); return e ? atoi(e) : 0; }();
@@ -21,7 +20,7 @@ index 812037c..0b3e3d6 100644
  // ---- wide q2_0 MoE matvec (GGML_SYCL_MOE_Q2W=1), see scripts/box/moeq2w/apply_moeq2w.py ----
  // byte k of a q2_0 block holds elements 4k..4k+3 in bits 0-1, 2-3, 4-5, 6-7
  static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
-@@ -3284,8 +3289,11 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -3022,8 +3027,11 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
                  });
          });
      };
@@ -35,7 +34,7 @@ index 812037c..0b3e3d6 100644
  }
  
  // ---- IQ4_NL_SOA one-token MoE matvec (patch 17) ----
-@@ -3549,8 +3557,11 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
+@@ -3287,8 +3295,11 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
                  });
          });
      };

@@ -209,6 +209,8 @@ ggml_tensor * graph_builder::deltanet(ggml_tensor * cur, int il) {
     // first: slot s is the state s tokens back, which is what a rollback to any of
     // the step's first T-1 positions needs.
     const int K = (persist_ && rb_rs_ && T >= 2) ? (int) std::min<int64_t>(T, rb_n_ + 1) : 1;
+    // ggml_gated_delta_net is deprecated upstream in favour of _ext (pending-token replay), which has no
+    // snapshot count; the SYCL backend implements the K snapshots and not the replay, so keep the K form.
     ggml_tensor * result = ggml_gated_delta_net(ctx0, q, k, v, g, beta, s0, K);
 
     ggml_tensor * out = ggml_view_4d(ctx0, result, head_v, n_v_heads, T, 1,
@@ -457,7 +459,7 @@ ggml_tensor * graph_builder::sparse_attn(ggml_tensor * cur, ggml_tensor * inp_po
             ggml_tensor * Kg = gather(kc_w);
             ggml_tensor * Vg = gather(vc_w);
             ggml_tensor * o = ggml_flash_attn_ext(ctx0, qp, Kg, Vg, mk, 1.0f / sqrtf((float) hd), 0.0f, 0.0f);
-            ggml_flash_attn_ext_set_prec(o, GGML_PREC_F32);
+            ggml_prec_set_acc(o, GGML_PREC_F32);
             o = ggml_reshape_2d(ctx0, o, hd * nh, 1);
             out = out ? ggml_concat(ctx0, out, o, 1) : o;
         }
@@ -532,7 +534,7 @@ ggml_tensor * graph_builder::sparse_attn(ggml_tensor * cur, ggml_tensor * inp_po
 
     ggml_tensor * out = ggml_flash_attn_ext(ctx0, q, k_all, v_all, mask,
                                             1.0f / sqrtf((float) hd), 0.0f, 0.0f);
-    ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
+    ggml_prec_set_acc(out, GGML_PREC_F32);
     if (gather && top_k) {
         // The fused kernel reads the cell table and the causal mask while it writes the FA's output, but in the
         // graph their last reader is the mask build before the FA, so the allocator may hand their memory to the
@@ -690,7 +692,7 @@ ggml_tensor * graph_builder::sparse_attn_decode_T(const qsa_proj & pj, const qsa
         ggml_tensor * Kg = gather(kc_w);
         ggml_tensor * Vg = gather(vc_w);
         ggml_tensor * o = ggml_flash_attn_ext(ctx0, qp, Kg, Vg, mk, 1.0f / sqrtf((float) hd), 0.0f, 0.0f);
-        ggml_flash_attn_ext_set_prec(o, GGML_PREC_F32);
+        ggml_prec_set_acc(o, GGML_PREC_F32);
         o = ggml_reshape_2d(ctx0, o, hd * nh, 1);
         out = out ? ggml_concat(ctx0, out, o, 1) : o;
     }
@@ -828,7 +830,7 @@ ggml_tensor * graph_builder::sparse_attn_decode(ggml_tensor * cur, ggml_tensor *
     ggml_tensor * Vg = gather(vc_w);
 
     ggml_tensor * out = ggml_flash_attn_ext(ctx0, qp, Kg, Vg, mask, 1.0f / sqrtf((float) hd), 0.0f, 0.0f);
-    ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
+    ggml_prec_set_acc(out, GGML_PREC_F32);
     out = ggml_reshape_2d(ctx0, out, hd * nh, 1);
     if (gate) out = ggml_mul(ctx0, out, ggml_sigmoid(ctx0, gate));
     if (chain) { chain->ic = ic_w; chain->pc = pc_w; chain->kc = kc_w; chain->vc = vc_w; }

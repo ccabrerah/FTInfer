@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 69f1b4d..e07a5de 100644
+index ec258c4cc..0803b5a35 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -67,6 +67,7 @@
+@@ -72,6 +72,7 @@
  #include "ggml-sycl/mem.hpp"
  #include "ggml-sycl/norm.hpp"
  #include "ggml-sycl/mmvw.hpp"
@@ -10,7 +10,7 @@ index 69f1b4d..e07a5de 100644
  #include "ggml-sycl/presets.hpp"
  #include "ggml-sycl/quantize.hpp"
  #include "ggml-sycl/repeat_back.hpp"
-@@ -6582,6 +6583,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -6892,6 +6893,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i += nodes_to_skip;
              continue;
          }
@@ -24,7 +24,7 @@ index 69f1b4d..e07a5de 100644
          for (int j = 0; j < GGML_MAX_SRC; j++) {
 diff --git a/ggml/src/ggml-sycl/sdattn.cpp b/ggml/src/ggml-sycl/sdattn.cpp
 new file mode 100644
-index 0000000..073ae56
+index 000000000..073ae5690
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/sdattn.cpp
 @@ -0,0 +1,190 @@
@@ -220,7 +220,7 @@ index 0000000..073ae56
 +}
 diff --git a/ggml/src/ggml-sycl/sdattn.hpp b/ggml/src/ggml-sycl/sdattn.hpp
 new file mode 100644
-index 0000000..1d6a762
+index 000000000..1d6a762a8
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/sdattn.hpp
 @@ -0,0 +1,8 @@

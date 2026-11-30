@@ -7,23 +7,22 @@ blocks: no idle lane), four sub-groups per work-group; the stock kernel runs one
 a q8_0 expert-down at ~85 GB/s. GGML_SYCL_Q8_SOA_LPR=16|8|4 forces the lanes per row. Also: the upload / read-back
 conversions take the block size (18 or 34 bytes), a dequantize for the multi-token path, and patch 30's CPY back to
 the file's blocks for Q8_0_SOA.
-
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index af1f9cc..caeffcb 100644
+index 558cd067f..55aca85c1 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -432,7 +432,8 @@ extern "C" {
-         GGML_TYPE_Q2_0    = 42,
-         GGML_TYPE_Q2_0_SOA = 43, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
-         GGML_TYPE_IQ4_NL_SOA = 44, // iq4_nl, each 2-D slice as [codes][scales]; SYCL only, never in files
--        GGML_TYPE_COUNT   = 45,
-+        GGML_TYPE_Q8_0_SOA = 45, // q8_0, each 2-D slice as [codes][scales]; SYCL only, never in files
-+        GGML_TYPE_COUNT   = 46,
+@@ -262,7 +262,8 @@ extern "C" {
+         GGML_TYPE_F8_E4M3 = 43,
+         GGML_TYPE_Q2_0_SOA = 44, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
+         GGML_TYPE_IQ4_NL_SOA = 45, // iq4_nl, each 2-D slice as [codes][scales]; SYCL only, never in files
+-        GGML_TYPE_COUNT   = 46,
++        GGML_TYPE_Q8_0_SOA = 46, // q8_0, each 2-D slice as [codes][scales]; SYCL only, never in files
++        GGML_TYPE_COUNT   = 47,
      };
  
      // [TAG_GGML_PREC]
 diff --git a/ggml/src/ggml-sycl/convert.cpp b/ggml/src/ggml-sycl/convert.cpp
-index 9e05a1f..333e964 100644
+index e53cf30f4..5a2674b4f 100644
 --- a/ggml/src/ggml-sycl/convert.cpp
 +++ b/ggml/src/ggml-sycl/convert.cpp
 @@ -79,6 +79,19 @@ static void dequantize_q2_0_soa_sycl(const void * __restrict__ vx, dst_t * __res
@@ -46,29 +45,20 @@ index 9e05a1f..333e964 100644
  // IQ4_NL_SOA (patch 17): k elements of whole slices as [codes][scales]; one work-item per code byte, which holds
  // element j (low nibble) and element j + 16 (high nibble) of its block, as dequantize_iq4_nl.
  template <typename dst_t>
-@@ -748,6 +761,8 @@ to_fp16_sycl_t ggml_get_to_fp16_sycl(ggml_type type, ggml_tensor * dst) {
+@@ -728,6 +741,8 @@ static to_t_sycl_t<dst_t> ggml_get_dequant_sycl(ggml_type type, ggml_tensor * ds
              return dequantize_q2_0_soa_sycl;
          case GGML_TYPE_IQ4_NL_SOA:
              return dequantize_iq4_nl_soa_sycl;
 +        case GGML_TYPE_Q8_0_SOA:
 +            return dequantize_q8_0_soa_sycl;
          case GGML_TYPE_Q1_0:
-             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
-         case GGML_TYPE_Q2_0:
-@@ -855,6 +870,8 @@ to_fp32_sycl_t ggml_get_to_fp32_sycl(ggml_type type, ggml_tensor *dst) {
-             return dequantize_q2_0_soa_sycl;
-         case GGML_TYPE_IQ4_NL_SOA:
-             return dequantize_iq4_nl_soa_sycl;
-+        case GGML_TYPE_Q8_0_SOA:
-+            return dequantize_q8_0_soa_sycl;
-         case GGML_TYPE_Q1_0:
-             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0, dst_t>;
          case GGML_TYPE_Q2_0:
 diff --git a/ggml/src/ggml-sycl/cpy.cpp b/ggml/src/ggml-sycl/cpy.cpp
-index 3176a21..00b480a 100644
+index f0826507d..7b2170d27 100644
 --- a/ggml/src/ggml-sycl/cpy.cpp
 +++ b/ggml/src/ggml-sycl/cpy.cpp
-@@ -1282,6 +1282,19 @@ void ggml_sycl_cpy(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, co
+@@ -1446,6 +1446,19 @@ void ggml_sycl_cpy(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, co
                                                    nb00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11,
                                                    nb12, nb13, main_stream);
  #endif
@@ -89,10 +79,10 @@ index 3176a21..00b480a 100644
                  (src0->type == GGML_TYPE_IQ4_NL_SOA && src1->type == GGML_TYPE_IQ4_NL)) &&
                 ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index b66cff8..99f0e4a 100644
+index 4fde2ccca..e6964695a 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -1017,41 +1017,59 @@ catch (sycl::exception const &exc) {
+@@ -1092,41 +1092,59 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
  // slices must be packed (the MUL_MAT_ID weights the engine builds, and 1-D transfer handles, are).
  // patch 17: IQ4_NL_SOA uses the same layout -- an iq4_nl block is a 2-byte scale and 16 code bytes, like q2_0's --
  // with 32 elements per block instead of 64.
@@ -169,7 +159,7 @@ index b66cff8..99f0e4a 100644
  
  static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
                                                  ggml_tensor *tensor,
-@@ -1104,7 +1122,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+@@ -1171,7 +1189,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
          uint8_t * tmp = sycl::malloc_device<uint8_t>(size, *stream);
          GGML_ASSERT(tmp);
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(tmp, data, size).wait()));
@@ -178,7 +168,7 @@ index b66cff8..99f0e4a 100644
          SYCL_CHECK(CHECK_TRY_ERROR(stream->wait()));
          sycl::free(tmp, *stream);
          return;
-@@ -1143,7 +1161,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
+@@ -1255,7 +1273,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
          SYCL_CHECK(CHECK_TRY_ERROR(dpct::dev_mgr::instance().get_device(ctx->device).queues_wait_and_throw()));
          uint8_t * tmp = sycl::malloc_device<uint8_t>(size, *stream);
          GGML_ASSERT(tmp);
@@ -187,7 +177,20 @@ index b66cff8..99f0e4a 100644
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(data, tmp, size).wait()));
          sycl::free(tmp, *stream);
          return;
-@@ -6640,7 +6658,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
+@@ -5373,6 +5391,12 @@ static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tenso
+     if (!g_ggml_sycl_enable_optimize || !ctx->opt_feature.reorder) {
+         return;
+     }
++    // q8_0 experts: not reordered in place (as before upstream #29337). A caller that rewrites expert slots with plain
++    // copies (an expert cache) would land canonical bytes in a reordered tensor; q8_0 experts that want a device
++    // layout use Q8_0_SOA (patch 31), which converts on every upload.
++    if (src0->type == GGML_TYPE_Q8_0) {
++        return;
++    }
+     if (src0->type != GGML_TYPE_Q8_0 && src0->type != GGML_TYPE_Q3_K && src0->type != GGML_TYPE_Q4_K &&
+         src0->type != GGML_TYPE_Q5_K && src0->type != GGML_TYPE_Q6_K && src0->type != GGML_TYPE_MXFP4) {
+         return;
+@@ -6935,7 +6959,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
          GGML_ASSERT(q2_0_soa_geometry(tensor, offset, size, bps, nslices) && "Q2_0_SOA: whole packed slices only");
          ggml_sycl_pool_alloc<uint8_t> tmp(sycl_ctx->pool(), size);
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(tmp.get(), data, size)));
@@ -197,10 +200,10 @@ index b66cff8..99f0e4a 100644
      }
      SYCL_CHECK(CHECK_TRY_ERROR(
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index d81c049..812037c 100644
+index c4441d6fe..63602b992 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3384,6 +3384,86 @@ static void launch_mul_mat_vec_iq4_nl_soa_moe(
+@@ -3122,6 +3122,86 @@ static void launch_mul_mat_vec_iq4_nl_soa_moe(
      else                           go(std::integral_constant<int, WARP_SIZE / 4>{});
  }
  
@@ -287,7 +290,7 @@ index d81c049..812037c 100644
  static bool ggml_sycl_moe_q2w_enabled() {
      static const bool v = [] { const char * e = getenv("GGML_SYCL_MOE_Q2W"); return e && atoi(e) != 0; }();
      return v;
-@@ -3512,6 +3592,12 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -3253,6 +3333,12 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;
@@ -301,10 +304,10 @@ index d81c049..812037c 100644
              if (ncols % QK4_NL != 0) return false;
              launch_mul_mat_vec_iq4_nl_soa_moe(vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 48ab267..c0f6729 100644
+index 5fa3161eb..26a0aef02 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -713,6 +713,12 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+@@ -711,6 +711,12 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
          .type_size                = sizeof(block_iq4_nl),
          .is_quantized             = true,
      },

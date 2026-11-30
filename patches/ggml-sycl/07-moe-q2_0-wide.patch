@@ -1,12 +1,11 @@
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index eade894..6da35f9 100644
+index 614b38b22..b037aa4f4 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3045,6 +3045,102 @@ static void launch_mul_mat_vec_q_moe(
-     });
+@@ -2784,6 +2784,101 @@ bool ggml_sycl_mul_mat_vec_q_id_reorder_supports_type(enum ggml_type src0_type)
+     }
  }
  
-+
 +// ---- wide q2_0 MoE matvec (GGML_SYCL_MOE_Q2W=1), see scripts/box/moeq2w/apply_moeq2w.py ----
 +// byte k of a q2_0 block holds elements 4k..4k+3 in bits 0-1, 2-3, 4-5, 6-7
 +static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
@@ -105,7 +104,7 @@ index eade894..6da35f9 100644
  bool ggml_sycl_mul_mat_vec_q_id(
      enum ggml_type     src0_type,
      const void *       vx_base,
-@@ -3085,6 +3181,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -2827,6 +2922,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;
          case GGML_TYPE_Q2_0:

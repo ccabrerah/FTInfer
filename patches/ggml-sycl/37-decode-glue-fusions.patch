@@ -1,6 +1,77 @@
+diff --git a/ggml/src/ggml-sycl/element_wise.cpp b/ggml/src/ggml-sycl/element_wise.cpp
+index 247590f7c..45d496bf3 100644
+--- a/ggml/src/ggml-sycl/element_wise.cpp
++++ b/ggml/src/ggml-sycl/element_wise.cpp
+@@ -1098,6 +1098,49 @@ void ggml_sycl_op_add_unary_mul_fused(ggml_backend_sycl_context & ctx, ggml_tens
+     dispatch_fused_unary_op(ggml_get_unary_op(unary_node), dispatch_op);
+ }
+ 
++// dst[i] = other[i] * op(g[i / n]) (operands in the MUL's order), and the UNARY's own output op(g[r]) for every row r
++// unless it is in place over g (the caller then makes sure the MUL is its only reader: other work-items still read g):
++// the op and the product rounded as the two kernels round them. Preconditions are the caller's; re-asserted here.
++void ggml_sycl_op_unary_mul_bcast0_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node) {
++    scope_op_debug_print scope_dbg_print(__func__, mul_node, /*num_src=*/2);
++
++    const ggml_tensor * g = unary_node->src[0];
++    const bool unary_first = mul_node->src[0] == unary_node;
++    const ggml_tensor * other = unary_first ? mul_node->src[1] : mul_node->src[0];
++    GGML_ASSERT(other != unary_node);
++    GGML_ASSERT(g->type == GGML_TYPE_F32 && unary_node->type == GGML_TYPE_F32 && other->type == GGML_TYPE_F32 && mul_node->type == GGML_TYPE_F32);
++    GGML_ASSERT(ggml_is_contiguous(g) && ggml_is_contiguous(unary_node) && ggml_is_contiguous(other) && ggml_is_contiguous(mul_node));
++    GGML_ASSERT(g->ne[0] == 1 && ggml_are_same_shape(g, unary_node) && ggml_are_same_shape(other, mul_node));
++    GGML_ASSERT(g->ne[1] == other->ne[1] && g->ne[2] == other->ne[2] && g->ne[3] == other->ne[3]);
++
++    queue_ptr main_stream = ctx.stream();
++    SYCL_CHECK(ggml_sycl_set_device(ctx.device));
++
++    const int64_t k = ggml_nelements(mul_node);
++    const int64_t n = mul_node->ne[0];
++    const float * gd = (const float *) g->data;
++    const float * od = (const float *) other->data;
++    float *       ud = unary_node->data == g->data ? nullptr : (float *) unary_node->data;
++    float *       dd = (float *) mul_node->data;
++    const size_t  num_blocks = ceil_div((size_t) k, (size_t) SYCL_GLU_BLOCK_SIZE);
++    const sycl::nd_range<1> range(num_blocks * sycl::range<1>(SYCL_GLU_BLOCK_SIZE), sycl::range<1>(SYCL_GLU_BLOCK_SIZE));
++
++    dispatch_fused_unary_op(ggml_get_unary_op(unary_node), [&](auto op) {
++        main_stream->parallel_for(range, [=](sycl::nd_item<1> item_ct1) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
++            const int64_t i = item_ct1.get_global_id(0);
++            if (i >= k) {
++                return;
++            }
++            const int64_t r = i / n;
++            const float   s = op(gd[r]);
++            dd[i] = unary_first ? s * od[i] : od[i] * s;
++            if (ud && i % n == 0) {
++                ud[r] = s;
++            }
++        });
++    });
++}
++
+ __dpct_inline__ float ggml_sycl_op_swiglu_oai_single(float x, float g, float alpha = 1.702f, float limit = 7.0f) {
+     x = sycl::fmin(x, limit);
+     g = sycl::fmax(sycl::fmin(g, limit), -limit);
+diff --git a/ggml/src/ggml-sycl/element_wise.hpp b/ggml/src/ggml-sycl/element_wise.hpp
+index 0a5bfa956..9ac4b908d 100644
+--- a/ggml/src/ggml-sycl/element_wise.hpp
++++ b/ggml/src/ggml-sycl/element_wise.hpp
+@@ -132,6 +132,10 @@ void ggml_sycl_arange(ggml_backend_sycl_context & ctx, ggml_tensor * dst);
+ // fused UNARY(silu|sigmoid|softplus) + MUL; see ggml_sycl_can_fuse() for the accepted shapes
+ void ggml_sycl_op_unary_mul_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node);
+ 
++// GGML_SYCL_FUSE_GATE_BCAST: UNARY(silu|sigmoid|softplus) of a [1, rows...] f32 tensor and the MUL that broadcasts it
++// over the other operand's dim 0, as one kernel (the shared expert's gate); also writes the UNARY's own output
++void ggml_sycl_op_unary_mul_bcast0_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node);
++
+ // fused f32 ADD + UNARY(silu|sigmoid|softplus) + MUL with the bias and the scale broadcast
+ // over dim 0; see ggml_sycl_can_fuse() for the accepted shapes
+ void ggml_sycl_op_add_unary_mul_fused(ggml_backend_sycl_context & ctx, ggml_tensor * add_node,
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index bd800687a..8ff110de4 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -75,6 +75,12 @@
+@@ -80,6 +80,12 @@ static bool fuse3_env(const char * name) { const char * e = getenv(name); return
  static bool fuse_addchain_on() { static const bool v = fuse3_env("GGML_SYCL_FUSE_ADDCHAIN"); return v; }
  static bool fuse_moesum_on()   { static const bool v = fuse3_env("GGML_SYCL_FUSE_MOESUM");   return v; }
  static bool fuse_conv_on()     { static const bool v = fuse3_env("GGML_SYCL_FUSE_CONV");     return v; }
@@ -13,7 +84,7 @@
  
  static bool f3_single(const ggml_cgraph * g, int k) {
      return !(g->nodes[k]->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(g, k) == 1;
-@@ -2760,6 +2766,29 @@
+@@ -2886,6 +2892,29 @@ static void scale_f32_sycl(const float *x, float *dst, const float scale, const
          });
  }
  
@@ -43,12 +114,10 @@
  
  static void sum_rows_f32_sycl(const float *x, float *dst, const int ncols,
                                const int nrows, queue_ptr stream) {
-@@ -6739,8 +6768,210 @@
- static bool ggml_sycl_is_view_or_noop(const ggml_tensor * t) {
-     return ggml_is_empty(t) || t->op == GGML_OP_RESHAPE || t->op == GGML_OP_TRANSPOSE ||
+@@ -7042,6 +7071,208 @@ static bool ggml_sycl_is_view_or_noop(const ggml_tensor * t) {
             t->op == GGML_OP_VIEW || t->op == GGML_OP_PERMUTE || t->op == GGML_OP_NONE;
-+}
-+
+ }
+ 
 +// ---- decode glue fusions (patch 37) ----
 +// Small kernels of the decode layer graphs merged into their neighbour, each behind its own switch. A fused kernel writes
 +// every output the kernels it replaces wrote (other readers see the same bytes) and evaluates the same expressions in the
@@ -90,8 +159,8 @@
 +        L++; prev_i = j; *last = j;
 +    }
 +    return L >= 2 ? L : 0;
- }
- 
++}
++
 +// GGML_SYCL_FUSE_SCALE_SILU: SCALE (f32) whose next node is a SILU of it.
 +static bool glue_scale_silu_ok(const ggml_cgraph * g, int i) {
 +    const ggml_tensor * sc = g->nodes[i];
@@ -254,7 +323,7 @@
  // match gated_delta_net + the strided cpy that scatters its state snapshots into the cache
  // (slot i -> rollback group i, slot 0 newest), so the kernel can write them and skip the cpy.
  // returns the number of following nodes to skip (0 = no fusion)
-@@ -6851,6 +7082,15 @@
+@@ -7169,6 +7400,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
                  }
              }
              if (ok && k > 0 && found == ggml_node_get_use_count(cgraph, i)) {
@@ -270,12 +339,10 @@
                  ggml_sycl_topkwg_argsort(sycl_ctx->stream(), (const float *) src->data, (int32_t *) node->data,
                                           src->ne[0], src->ne[1], src->nb[1] / sizeof(float), k);
                  continue;
-@@ -6864,7 +7104,35 @@
-         }
-         if (node->op == GGML_OP_GET_ROWS && ggml_sycl_sparse_decode_attn_fused(*sycl_ctx, cgraph, i)) {
+@@ -7184,6 +7424,34 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i += 8;
-+            continue;
-+        }
+             continue;
+         }
 +        // decode glue fusions (patch 37)
 +        if (node->op == GGML_OP_SCALE && fuse_scale_silu_on() && glue_scale_silu_ok(cgraph, i)) {
 +            ggml_tensor * un = cgraph->nodes[i + 1];
@@ -285,7 +352,7 @@
 +            scale_silu_f32_sycl((const float *) node->src[0]->data, (float *) node->data, (float *) un->data, scale, bias,
 +                                (int) ggml_nelements(node), sycl_ctx->stream());
 +            i++;
-             continue;
++            continue;
 +        }
 +        if (node->op == GGML_OP_CONT && fuse_route_gather_on()) {
 +            const int j = glue_route_match_a(cgraph, i);
@@ -303,10 +370,11 @@
 +                i = j;
 +                continue;
 +            }
-         }
++        }
  #ifndef NDEBUG
          assert(node->buffer->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device));
-@@ -6924,6 +7192,18 @@
+         for (int j = 0; j < GGML_MAX_SRC; j++) {
+@@ -7248,6 +7516,18 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i++;
              continue;
          }
@@ -325,87 +393,23 @@
          if (node->op == GGML_OP_ADD &&
              ggml_sycl_can_fuse(cgraph, i, { GGML_OP_ADD, GGML_OP_ADD }, {})) {
              ggml_sycl_op_add_add_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
-@@ -6991,6 +7271,11 @@
-         if (node->op == GGML_OP_UNARY &&
-             ggml_sycl_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { ggml_get_unary_op(node) })) {
-             ggml_sycl_op_unary_mul_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
-+            i++;
-+            continue;
-+        }
-+        if (node->op == GGML_OP_UNARY && fuse_gate_bcast_on() && glue_gate_bcast_ok(cgraph, i)) {
-+            ggml_sycl_op_unary_mul_bcast0_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
+@@ -7318,6 +7598,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i++;
              continue;
          }
---- a/ggml/src/ggml-sycl/element_wise.cpp
-+++ b/ggml/src/ggml-sycl/element_wise.cpp
-@@ -1121,7 +1121,50 @@
- 
-     dispatch_fused_unary_op(ggml_get_unary_op(unary_node), dispatch_op);
- }
-+
-+// dst[i] = other[i] * op(g[i / n]) (operands in the MUL's order), and the UNARY's own output op(g[r]) for every row r
-+// unless it is in place over g (the caller then makes sure the MUL is its only reader: other work-items still read g):
-+// the op and the product rounded as the two kernels round them. Preconditions are the caller's; re-asserted here.
-+void ggml_sycl_op_unary_mul_bcast0_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node) {
-+    scope_op_debug_print scope_dbg_print(__func__, mul_node, /*num_src=*/2);
- 
-+    const ggml_tensor * g = unary_node->src[0];
-+    const bool unary_first = mul_node->src[0] == unary_node;
-+    const ggml_tensor * other = unary_first ? mul_node->src[1] : mul_node->src[0];
-+    GGML_ASSERT(other != unary_node);
-+    GGML_ASSERT(g->type == GGML_TYPE_F32 && unary_node->type == GGML_TYPE_F32 && other->type == GGML_TYPE_F32 && mul_node->type == GGML_TYPE_F32);
-+    GGML_ASSERT(ggml_is_contiguous(g) && ggml_is_contiguous(unary_node) && ggml_is_contiguous(other) && ggml_is_contiguous(mul_node));
-+    GGML_ASSERT(g->ne[0] == 1 && ggml_are_same_shape(g, unary_node) && ggml_are_same_shape(other, mul_node));
-+    GGML_ASSERT(g->ne[1] == other->ne[1] && g->ne[2] == other->ne[2] && g->ne[3] == other->ne[3]);
-+
-+    queue_ptr main_stream = ctx.stream();
-+    SYCL_CHECK(ggml_sycl_set_device(ctx.device));
-+
-+    const int64_t k = ggml_nelements(mul_node);
-+    const int64_t n = mul_node->ne[0];
-+    const float * gd = (const float *) g->data;
-+    const float * od = (const float *) other->data;
-+    float *       ud = unary_node->data == g->data ? nullptr : (float *) unary_node->data;
-+    float *       dd = (float *) mul_node->data;
-+    const size_t  num_blocks = ceil_div((size_t) k, (size_t) SYCL_GLU_BLOCK_SIZE);
-+    const sycl::nd_range<1> range(num_blocks * sycl::range<1>(SYCL_GLU_BLOCK_SIZE), sycl::range<1>(SYCL_GLU_BLOCK_SIZE));
-+
-+    dispatch_fused_unary_op(ggml_get_unary_op(unary_node), [&](auto op) {
-+        main_stream->parallel_for(range, [=](sycl::nd_item<1> item_ct1) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
-+            const int64_t i = item_ct1.get_global_id(0);
-+            if (i >= k) {
-+                return;
-+            }
-+            const int64_t r = i / n;
-+            const float   s = op(gd[r]);
-+            dd[i] = unary_first ? s * od[i] : od[i] * s;
-+            if (ud && i % n == 0) {
-+                ud[r] = s;
-+            }
-+        });
-+    });
-+}
-+
- __dpct_inline__ float ggml_sycl_op_swiglu_oai_single(float x, float g, float alpha = 1.702f, float limit = 7.0f) {
-     x = sycl::fmin(x, limit);
-     g = sycl::fmax(sycl::fmin(g, limit), -limit);
---- a/ggml/src/ggml-sycl/element_wise.hpp
-+++ b/ggml/src/ggml-sycl/element_wise.hpp
-@@ -132,6 +132,10 @@
- // fused UNARY(silu|sigmoid|softplus) + MUL; see ggml_sycl_can_fuse() for the accepted shapes
- void ggml_sycl_op_unary_mul_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node);
- 
-+// GGML_SYCL_FUSE_GATE_BCAST: UNARY(silu|sigmoid|softplus) of a [1, rows...] f32 tensor and the MUL that broadcasts it
-+// over the other operand's dim 0, as one kernel (the shared expert's gate); also writes the UNARY's own output
-+void ggml_sycl_op_unary_mul_bcast0_fused(ggml_backend_sycl_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node);
-+
- // fused f32 ADD + UNARY(silu|sigmoid|softplus) + MUL with the bias and the scale broadcast
- // over dim 0; see ggml_sycl_can_fuse() for the accepted shapes
- void ggml_sycl_op_add_unary_mul_fused(ggml_backend_sycl_context & ctx, ggml_tensor * add_node,
++        if (node->op == GGML_OP_UNARY && fuse_gate_bcast_on() && glue_gate_bcast_ok(cgraph, i)) {
++            ggml_sycl_op_unary_mul_bcast0_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
++            i++;
++            continue;
++        }
+         // ADD(bias) + UNARY + MUL(scale) with both broadcast over dim 0, the form the branch
+         // above cannot take; ggml_get_unary_op() asserts, so check the op first.
+         if (node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
+diff --git a/ggml/src/ggml-sycl/topkwg.cpp b/ggml/src/ggml-sycl/topkwg.cpp
+index c86ab4cd7..024198e93 100644
 --- a/ggml/src/ggml-sycl/topkwg.cpp
 +++ b/ggml/src/ggml-sycl/topkwg.cpp
-@@ -106,6 +106,38 @@
+@@ -106,6 +106,38 @@ void ggml_sycl_topkwg_argsort(dpct::queue_ptr stream, const float * x, int32_t *
      });
  }
  
@@ -444,9 +448,11 @@
  // The router: softmax over the row, the k best (ids, row stride ncols as the argsort tensor), their
  // probabilities normalised by max(sum, clamp) when with_norm, times scale.
  void ggml_sycl_topkwg_moe(dpct::queue_ptr stream, const float * logits, float * weights, int32_t * ids,
+diff --git a/ggml/src/ggml-sycl/topkwg.hpp b/ggml/src/ggml-sycl/topkwg.hpp
+index 4b07fe24a..82c745803 100644
 --- a/ggml/src/ggml-sycl/topkwg.hpp
 +++ b/ggml/src/ggml-sycl/topkwg.hpp
-@@ -6,6 +6,10 @@
+@@ -6,6 +6,10 @@ bool ggml_sycl_topkwg_enabled();
  bool ggml_sycl_topkwg_row_ok(int64_t ncols);
  void ggml_sycl_topkwg_argsort(dpct::queue_ptr stream, const float * x, int32_t * dst, int64_t ncols, int64_t nrows,
                                int64_t x_row_stride, int k);
@@ -457,15 +463,14 @@
  void ggml_sycl_topkwg_moe(dpct::queue_ptr stream, const float * logits, float * weights, int32_t * ids,
                            int64_t n_experts, int64_t n_rows, int k, bool with_norm, float clamp_val, float scale_val);
  #endif
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index e8d65d213..3aab02035 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4217,6 +4217,103 @@
-         ggml_set_name(out, "out");
+@@ -4706,6 +4706,103 @@ struct test_unary_mul : public test_case {
+     }
+ };
  
-         return out;
-+    }
-+};
-+
 +// The decode layer graphs' glue that ggml-sycl patch 37 runs as merged kernels (GGML_SYCL_FUSE_SCALE_SILU,
 +// _GATE_BCAST, _ROUTE_GATHER, _PREDICT, _ADDCHAIN_VIEWS), built in the engine's node order so the merges apply:
 +//   scale_silu    silu(scale(x)) (the hyper-connection mixer), in place or not
@@ -560,10 +565,13 @@
 +                init_tensor_uniform(t, -4.f, 4.f);
 +            }
 +        }
-     }
- };
- 
-@@ -9706,6 +9803,19 @@
++    }
++};
++
+ // GGML_OP_ADD + GGML_OP_UNARY(SILU|SIGMOID|SOFTPLUS) + GGML_OP_MUL with the ADD's bias and
+ // the MUL's scale broadcast over dim 0: the delta-net alpha gate, softplus(alpha + dt) * a_coeff.
+ struct test_add_unary_mul : public test_case {
+@@ -12143,6 +12240,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

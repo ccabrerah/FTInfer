@@ -6,23 +6,23 @@
 #
 # The SOA layout itself is Intel-SYCL only (its kernels live in the patches), and the engine's SOA
 # staging is env-gated (FTI_Q2_SOA, FTI_IQ4_SOA, FTI_Q8_SOA): with none of those set, no tensor
-# of these types is ever created, so libggml (which knows types only up to 43) never sees one.
+# of these types is ever created, so libggml (which knows types only up to 43, F8_E4M3) never sees one.
 # Declaring the enums is all a CPU/CUDA build needs to compile; it is not a layout change.
 #
 # Apply with: git -C <tree> apply <this file>. The context is ggml-org/llama.cpp master
-# (a0e6dc7384edb8f5d927155e1d26c10b4a310e6d, the commit docs/BUILDING.md names), where the enum
-# ends Q1_0=41, Q2_0=42, GGML_TYPE_COUNT=43.
+# (81a22ceb7bf3026860664cc08d8918849c7ad65d, the commit docs/BUILDING.md names), where the enum
+# ends Q2_0=42, F8_E4M3=43, GGML_TYPE_COUNT=44.
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -430,7 +430,10 @@
-         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
+@@ -260,7 +260,10 @@ extern "C" {
          GGML_TYPE_Q1_0    = 41,
          GGML_TYPE_Q2_0    = 42,
--        GGML_TYPE_COUNT   = 43,
-+        GGML_TYPE_Q2_0_SOA = 43, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
-+        GGML_TYPE_IQ4_NL_SOA = 44, // iq4_nl, same shape, 128-code blocks; SYCL only, never in files
-+        GGML_TYPE_Q8_0_SOA = 45, // q8_0, each 2-D slice as [codes][scales]; SYCL only, never in files
-+        GGML_TYPE_COUNT   = 46,
+         GGML_TYPE_F8_E4M3 = 43,
+-        GGML_TYPE_COUNT   = 44,
++        GGML_TYPE_Q2_0_SOA = 44, // q2_0, each 2-D slice as [codes][scales]; SYCL only, never in files
++        GGML_TYPE_IQ4_NL_SOA = 45, // iq4_nl, same shape, 128-code blocks; SYCL only, never in files
++        GGML_TYPE_Q8_0_SOA = 46, // q8_0, each 2-D slice as [codes][scales]; SYCL only, never in files
++        GGML_TYPE_COUNT   = 47,
      };
  
      // [TAG_GGML_PREC]

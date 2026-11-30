@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index dd2f96d..caa6eac 100644
+index 6fbd783a7..33310557f 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -1250,6 +1250,62 @@ static void reorder_mul_mat_vec_q8_0_q8_1_sycl(const void * vx, const void * vy,
+@@ -1065,6 +1065,62 @@ static void reorder_mul_mat_vec_q8_0_q8_1_sycl(const void * vx, const void * vy,
      });
  }
  
@@ -65,7 +65,7 @@ index dd2f96d..caa6eac 100644
  template <int ncols_dst>
  static void reorder_mul_mat_vec_q8_0_q8_1_sycl_ncols(
          const void * vx, const void * vy, float * dst,
-@@ -2660,7 +2716,11 @@ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tens
+@@ -2315,7 +2371,11 @@ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tens
                          return;
                      } else {
                          GGML_SYCL_DEBUG("Calling reorder_mul_mat_vec_q8_0_q8_1_sycl\n");

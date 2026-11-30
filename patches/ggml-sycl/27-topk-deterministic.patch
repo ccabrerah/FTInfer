@@ -9,9 +9,8 @@ differ between two runs of the same prompt (measured on this model: identical in
 winners above the pivot in index order, then the lowest-index pivot-equal columns. The split (multi-group) kernel,
 which reserves ranges with global atomics, is bypassed (it only runs for rows of 64K+ columns). Together with patch
 26, two cold runs of the same prompt give bit-identical hidden states at every layer and identical greedy text.
-
 diff --git a/ggml/src/ggml-sycl/topk-radix.cpp b/ggml/src/ggml-sycl/topk-radix.cpp
-index 8cd0bd2..a2b37f7 100644
+index 8cd0bd2f5..a2b37f782 100644
 --- a/ggml/src/ggml-sycl/topk-radix.cpp
 +++ b/ggml/src/ggml-sycl/topk-radix.cpp
 @@ -50,6 +50,7 @@ static void top_k_radix_select_f32(

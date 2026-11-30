@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index cb0da89..bd11b40 100644
+index b4a75e7a6..ecf3343cb 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -66,6 +66,7 @@
+@@ -71,6 +71,7 @@
  #include "ggml-sycl/getrows.hpp"
  #include "ggml-sycl/mem.hpp"
  #include "ggml-sycl/norm.hpp"
@@ -10,7 +10,7 @@ index cb0da89..bd11b40 100644
  #include "ggml-sycl/presets.hpp"
  #include "ggml-sycl/quantize.hpp"
  #include "ggml-sycl/repeat_back.hpp"
-@@ -5099,6 +5100,17 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
+@@ -5184,6 +5185,17 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
      }
  
      const bool split = ggml_backend_buffer_is_sycl_split(src0->buffer);
@@ -30,7 +30,7 @@ index cb0da89..bd11b40 100644
      if (split) {
 diff --git a/ggml/src/ggml-sycl/mmvw.cpp b/ggml/src/ggml-sycl/mmvw.cpp
 new file mode 100644
-index 0000000..1ef15cb
+index 000000000..1ef15cbaa
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/mmvw.cpp
 @@ -0,0 +1,173 @@
@@ -209,7 +209,7 @@ index 0000000..1ef15cb
 +}
 diff --git a/ggml/src/ggml-sycl/mmvw.hpp b/ggml/src/ggml-sycl/mmvw.hpp
 new file mode 100644
-index 0000000..f204e37
+index 000000000..f204e3776
 --- /dev/null
 +++ b/ggml/src/ggml-sycl/mmvw.hpp
 @@ -0,0 +1,13 @@

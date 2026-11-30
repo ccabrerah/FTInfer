@@ -6,12 +6,11 @@ the one-column ESIMD kernel for the generic reordered MMVQ (q8_1 activations), ~
 Here the row pair's blocks are dequantized once into 256 floats each -- the same values in the same chunk order as the
 one-column kernel's mac_pair -- and MACed against every column's f32 activation, so each column is accumulated as the
 one-column kernel accumulates it. Routed only on the reordered ESIMD path, single-device buffers, contiguous src1/dst.
-
 diff --git a/ggml/src/ggml-sycl/dmmv.cpp b/ggml/src/ggml-sycl/dmmv.cpp
-index 90f9268..78080a3 100644
+index 19af72c0e..854a1821d 100644
 --- a/ggml/src/ggml-sycl/dmmv.cpp
 +++ b/ggml/src/ggml-sycl/dmmv.cpp
-@@ -2138,6 +2138,188 @@ static void dequantize_mul_mat_vec_q8_0_sycl_reorder_esimd(const void *vx, const
+@@ -1924,6 +1924,188 @@ bool ggml_sycl_dequantize_mul_mat_vec_glu_reorder_esimd(enum ggml_type src0_type
      }
  }
  
@@ -199,8 +198,8 @@ index 90f9268..78080a3 100644
 +
  #endif // GGML_SYCL_DMMV_HAS_ESIMD
  
- static void dequantize_mul_mat_vec_q4_K_sycl_reorder(const void *vx, const float *y,
-@@ -2325,7 +2507,10 @@ void ggml_sycl_op_dequantize_mul_mat_vec(
+ void ggml_sycl_op_dequantize_mul_mat_vec(
+@@ -2063,7 +2245,10 @@ void ggml_sycl_op_dequantize_mul_mat_vec(
              if ((ggml_tensor_extra_gpu *) dst->src[0]->extra &&
                  ((ggml_tensor_extra_gpu *) dst->src[0]->extra)->optimized_feature.reorder) {
  #ifdef GGML_SYCL_DMMV_HAS_ESIMD
@@ -212,7 +211,7 @@ index 90f9268..78080a3 100644
                      dequantize_mul_mat_vec_q5_K_sycl_reorder_esimd(src0_dd_i, src1_ddf_i, dst_dd_i, ne00, row_diff, stream);
                  }
                  else
-@@ -2341,7 +2526,10 @@ void ggml_sycl_op_dequantize_mul_mat_vec(
+@@ -2079,7 +2264,10 @@ void ggml_sycl_op_dequantize_mul_mat_vec(
              if ((ggml_tensor_extra_gpu *) dst->src[0]->extra &&
                  ((ggml_tensor_extra_gpu *) dst->src[0]->extra)->optimized_feature.reorder) {
  #ifdef GGML_SYCL_DMMV_HAS_ESIMD
@@ -225,10 +224,10 @@ index 90f9268..78080a3 100644
                  }
                  else
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 50e5872..8dd9f77 100644
+index a00d44093..c73005200 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5345,8 +5345,15 @@ static bool can_use_dequantize_mul_mat_vec(const ggml_tensor * src0, const ggml_
+@@ -5401,8 +5401,15 @@ static bool can_use_dequantize_mul_mat_vec(const ggml_tensor * src0, const ggml_
      // need ne[0] % DMMV_X == 0.
      const int64_t dmmv_x_required = (src0->type == GGML_TYPE_BF16 || src0->type == GGML_TYPE_F16) ?
                                      2*GGML_SYCL_DMMV_X : GGML_SYCL_DMMV_X;
@@ -244,8 +243,8 @@ index 50e5872..8dd9f77 100644
 +           src0->ne[0] % dmmv_x_required == 0 && (src1->ne[1] == 1 || ncols_ok);
  }
  
- static bool can_use_mul_mat_vec_q(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
-@@ -5436,7 +5443,10 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
+ // reordered weights of the types in ggml_sycl_xmx_supports_type() take the XMX kernel for wider batches
+@@ -5515,7 +5522,10 @@ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor
                  src0->type == GGML_TYPE_Q4_0)) {
              use = use || !use_mul_mat_vec_q;
          }

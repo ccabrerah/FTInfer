@@ -38,7 +38,7 @@ env:
   # master, in ggml.cpp and in ggml-cpu), declared in ggml.h, so CI builds from this repo's upstream
   # tree: the CPU/CUDA paths compile, link and run; only the Intel GPU kernels (patches/ggml-sycl)
   # stay out, and the Linux job gets them with the patch set.
-  LLAMA_SHA: a0e6dc7384edb8f5d927155e1d26c10b4a310e6d
+  LLAMA_SHA: 81a22ceb7bf3026860664cc08d8918849c7ad65d
   # The pinned tree, CPU/CUDA only: same flags for both jobs (the Windows job's). -DGGML_NATIVE=OFF
   # keeps the build portable across runners.
   LLAMA_CPU_FLAGS: >-

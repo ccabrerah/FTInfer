@@ -4,9 +4,8 @@ Subject: [PATCH 35] ggml-sycl: ggml_backend_sycl_copy_d2d_async, a device-to-dev
 For the engine's expert promotions (FTI_PROMOTE_D2D): the victim's bytes are copied aside on the compute queue
 (microseconds, in order before the upload overwrites the slot) and read back to the host from the staging copy on a side
 queue (patch 33), beside the next layer's kernels. Reachable as the reg proc "ggml_backend_sycl_copy_d2d_async".
-
 diff --git a/ggml/include/ggml-sycl.h b/ggml/include/ggml-sycl.h
-index ff24fd5..7188499 100644
+index ff24fd574..718849990 100644
 --- a/ggml/include/ggml-sycl.h
 +++ b/ggml/include/ggml-sycl.h
 @@ -24,6 +24,9 @@ GGML_BACKEND_API bool ggml_backend_is_sycl(ggml_backend_t backend);
@@ -20,10 +19,10 @@ index ff24fd5..7188499 100644
  // devide buffer
  GGML_BACKEND_API ggml_backend_buffer_type_t ggml_backend_sycl_buffer_type(int device);
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 5cc91e5..b05bee7 100644
+index b66e5f068..bd800687a 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -8125,6 +8125,9 @@ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, cons
+@@ -8793,6 +8793,9 @@ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, cons
      if (strcmp(name, "ggml_backend_sycl_init_side_queue") == 0) {   // patch 33
          return (void *)ggml_backend_sycl_init_side_queue;
      }
@@ -33,7 +32,7 @@ index 5cc91e5..b05bee7 100644
  
      // Tensor parallelism (--split-mode tensor) entry points.
      if (strcmp(name, "ggml_backend_comm_init") == 0) {
-@@ -8236,4 +8239,14 @@ ggml_backend_t ggml_backend_sycl_init_side_queue(ggml_backend_t backend) {
+@@ -8916,4 +8919,14 @@ ggml_backend_t ggml_backend_sycl_init_side_queue(ggml_backend_t backend) {
      return side;
  }
  

@@ -10,12 +10,11 @@ compacted in a stream (a cell listed twice counts once, as in the mask). GGML_SY
 dense path runs (it is cheaper per call there); GGML_SYCL_SPF_MIN_T (default 256): chunks of fewer queries (decode and
 verify steps, short turns over a long cache) leave it too. GGML_SYCL_SPF_CHECK=1 runs both and compares per layer;
 GGML_SYCL_SPF_DEBUG=1 reports where the matcher stops.
-
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 8dd9f77..b66cff8 100644
+index c73005200..4fde2ccca 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -6839,6 +6839,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7151,6 +7151,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              }
          }
          // K/V gathers from the q8_0 cache + F16 casts + one-token FLASH_ATTN_EXT (GGML_SYCL_FUSE_SPARSE_DECODE=1)
@@ -27,7 +26,7 @@ index 8dd9f77..b66cff8 100644
          if (node->op == GGML_OP_GET_ROWS && ggml_sycl_sparse_decode_attn_fused(*sycl_ctx, cgraph, i)) {
              i += 8;
              continue;
-@@ -7018,6 +7023,7 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7336,6 +7341,7 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          }
  
          bool ok = ggml_sycl_compute_forward(*sycl_ctx, node);
@@ -36,7 +35,7 @@ index 8dd9f77..b66cff8 100644
              GGML_LOG_ERROR("%s: error: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
          }
 diff --git a/ggml/src/ggml-sycl/sdattn.cpp b/ggml/src/ggml-sycl/sdattn.cpp
-index 073ae56..2e3daa0 100644
+index 073ae5690..2e3daa069 100644
 --- a/ggml/src/ggml-sycl/sdattn.cpp
 +++ b/ggml/src/ggml-sycl/sdattn.cpp
 @@ -13,6 +13,9 @@
@@ -437,7 +436,7 @@ index 073ae56..2e3daa0 100644
 +    spf_check_pending.fa = nullptr;
 +}
 diff --git a/ggml/src/ggml-sycl/sdattn.hpp b/ggml/src/ggml-sycl/sdattn.hpp
-index 1d6a762..0ec614c 100644
+index 1d6a762a8..0ec614c59 100644
 --- a/ggml/src/ggml-sycl/sdattn.hpp
 +++ b/ggml/src/ggml-sycl/sdattn.hpp
 @@ -6,3 +6,11 @@

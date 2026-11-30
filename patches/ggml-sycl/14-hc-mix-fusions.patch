@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index b45d1db..c7e8ead 100644
+index ddc2d544b..18cec1c6e 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -69,6 +69,11 @@
+@@ -74,6 +74,11 @@
  #include "ggml-sycl/mmvw.hpp"
  #include "ggml-sycl/sdattn.hpp"
  #include "ggml-sycl/topkwg.hpp"
@@ -14,7 +14,7 @@ index b45d1db..c7e8ead 100644
  #include "ggml-sycl/presets.hpp"
  #include "ggml-sycl/quantize.hpp"
  #include "ggml-sycl/repeat_back.hpp"
-@@ -6677,6 +6682,22 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -6993,6 +6998,22 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i++;
              continue;
          }
@@ -38,7 +38,7 @@ index b45d1db..c7e8ead 100644
              ggml_sycl_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { ggml_get_unary_op(node) })) {
              ggml_sycl_op_unary_mul_fused(*sycl_ctx, node, cgraph->nodes[i + 1]);
 diff --git a/ggml/src/ggml-sycl/mmvw.cpp b/ggml/src/ggml-sycl/mmvw.cpp
-index 1ef15cb..fd71c27 100644
+index 1ef15cbaa..fd71c2731 100644
 --- a/ggml/src/ggml-sycl/mmvw.cpp
 +++ b/ggml/src/ggml-sycl/mmvw.cpp
 @@ -19,7 +19,7 @@ template <typename T> inline float mmvw_to_f32(T v);
@@ -126,7 +126,7 @@ index 1ef15cb..fd71c27 100644
  }
  
 diff --git a/ggml/src/ggml-sycl/mmvw.hpp b/ggml/src/ggml-sycl/mmvw.hpp
-index f204e37..13f867e 100644
+index f204e3776..13f867ea8 100644
 --- a/ggml/src/ggml-sycl/mmvw.hpp
 +++ b/ggml/src/ggml-sycl/mmvw.hpp
 @@ -5,7 +5,8 @@

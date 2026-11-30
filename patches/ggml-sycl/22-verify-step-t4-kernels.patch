@@ -4,12 +4,11 @@ Subject: [PATCH 22] ggml-sycl: one-token decode kernels for 1-4 tokens (the MTP 
 mmvw (bf16/f16 wide matvec) templated on 1-4 columns, each weight row read once; the fused q2_0 MoE gate+up+SwiGLU
 with a token dimension; smallk with a batch dimension. A T-token call gives the same bits as T one-token calls
 (the MTP verify step runs T = 2..4 positions through them).
-
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 486836a..50e5872 100644
+index 95ed1950d..a00d44093 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5538,23 +5538,34 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5686,23 +5686,34 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      const ggml_tensor_extra_gpu * eu = static_cast<const ggml_tensor_extra_gpu *>(wu->extra);
      if ((eg && eg->optimized_feature.reorder) || (eu && eu->optimized_feature.reorder)) return false;
      if (x->type != GGML_TYPE_F32 || !ggml_is_contiguous(x)) return false;
@@ -51,10 +50,10 @@ index 486836a..50e5872 100644
  }
  
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index caa6eac..5777ced 100644
+index 33310557f..705e50bc3 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3334,15 +3334,17 @@ template <int LPR, bool SOA>
+@@ -3072,15 +3072,17 @@ template <int LPR, bool SOA>
  static void mul_mat_vec_q2_0_moe_glu_wide(
      const void * __restrict__ vx_gate, const void * __restrict__ vx_up, const void * __restrict__ vy,
      float * __restrict__ dst_base, const int32_t * __restrict__ ids_dev, const int ncols, const int nrows,
@@ -77,7 +76,7 @@ index caa6eac..5777ced 100644
  
      const int blocks_per_row = ncols / QK2_0;
      float g = 0.0f, u = 0.0f;
-@@ -3373,22 +3375,22 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
+@@ -3111,22 +3113,22 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
  void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up, const void * vy, const int32_t * ids_dev,
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
                                          size_t stride_gate, size_t stride_up, size_t dst_row_stride, dpct::queue_ptr stream,
@@ -105,17 +104,17 @@ index caa6eac..5777ced 100644
          });
      };
 diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
-index 146a6c1..2c168b8 100644
+index 2d16fc4c6..d493e7466 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
-@@ -106,4 +106,4 @@ bool ggml_sycl_moe_q2w_on();
+@@ -127,4 +127,4 @@ bool ggml_sycl_moe_q2w_on();
  void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up, const void * vy, const int32_t * ids_dev,
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
                                          size_t stride_gate, size_t stride_up, size_t dst_row_stride, dpct::queue_ptr stream,
 -                                        bool soa = false);
 +                                        bool soa = false, int n_tokens = 1, int y_tok_blocks = 0, int ids_tok_stride = 0, size_t dst_tok_stride = 0);
 diff --git a/ggml/src/ggml-sycl/mmvw.cpp b/ggml/src/ggml-sycl/mmvw.cpp
-index fd71c27..5d07e9a 100644
+index fd71c2731..5d07e9a71 100644
 --- a/ggml/src/ggml-sycl/mmvw.cpp
 +++ b/ggml/src/ggml-sycl/mmvw.cpp
 @@ -14,14 +14,16 @@

@@ -1,6 +1,8 @@
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 71d491d7f..7a64cc5bd 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -87,6 +87,11 @@ static bool fuse_pool_on()           { static const bool v = fuse3_env("GGML_SYC
+@@ -92,6 +92,11 @@ static bool fuse_pool_on()           { static const bool v = fuse3_env("GGML_SYC
  static bool fuse_mask_on()           { static const bool v = fuse3_env("GGML_SYCL_FUSE_MASK");           return v; }
  // ---- decode: matvecs of one input in one launch (patch 39) ----
  static bool fuse_multi_mmv_on()      { static const bool v = fuse3_env("GGML_SYCL_FUSE_MULTI_MMV");      return v; }
@@ -12,7 +14,7 @@
  
  static bool f3_single(const ggml_cgraph * g, int k) {
      return !(g->nodes[k]->flags & GGML_TENSOR_FLAG_OUTPUT) && ggml_node_get_use_count(g, k) == 1;
-@@ -127,6 +132,7 @@ static void f3_addchain(dpct::queue_ptr q, const float * const ops_in[5], int n_
+@@ -132,6 +137,7 @@ static void f3_addchain(dpct::queue_ptr q, const float * const ops_in[5], int n_
  
  // MoE weighted sum: CONT at i -> the MUL_MAT that reads it, or -1
  static ggml_tensor * g_moesum_pending[8];
@@ -20,7 +22,7 @@
  static int g_moesum_n = 0;
  static bool f3_ranges_overlap(const ggml_tensor * a, const ggml_tensor * b) {
      const char * a0 = (const char *) a->data, * b0 = (const char *) b->data;
-@@ -160,7 +166,9 @@ static int f3_match_moesum(const ggml_cgraph * g, int i) {
+@@ -165,7 +171,9 @@ static int f3_match_moesum(const ggml_cgraph * g, int i) {
      }
      return -1;
  }
@@ -31,7 +33,7 @@
      const ggml_tensor * D = m->src[0]->src[0]->src[0]->src[0];   // reshape -> cont -> permute -> D
      const ggml_tensor * w = m->src[1];
      const float * dd = (const float *) D->data; const float * wd = (const float *) w->data; float * out = (float *) m->data;
-@@ -5928,6 +5936,35 @@ static bool ggml_sycl_mmid_small_t_on() {
+@@ -6175,6 +6183,35 @@ static bool ggml_sycl_mmid_small_t_on() {
      return on;
  }
  
@@ -67,7 +69,7 @@
  static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
                                   ggml_tensor *dst) try {
      scope_op_debug_print scope_dbg_print(__func__, dst, /*num_src=*/3);
-@@ -5948,6 +5985,9 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
+@@ -6195,6 +6232,9 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
              return;
          }
      } else if (ggml_sycl_mmid_small_t_on() && ne12 <= 8 && ids->ne[1] == ne12 && ne13 == 1 && ids->ne[2] == 1) {
@@ -77,7 +79,7 @@
          // GGML_SYCL_MMID_SMALL_T=1, few tokens (e.g. a speculative decoding verify): run the fused kernel on each token view, so ids stay on the device
          // the fused checks do not depend on the token: all tokens take this path, or the first one declines
          bool ok = true;
-@@ -6795,6 +6835,53 @@ static bool glue_overlap(const ggml_tensor * a, const ggml_tensor * b) {
+@@ -7096,6 +7136,53 @@ static bool glue_overlap(const ggml_tensor * a, const ggml_tensor * b) {
      return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
  }
  
@@ -131,7 +133,7 @@
  // GGML_SYCL_FUSE_ADDCHAIN_VIEWS: f3_match_addchain's chain of 2-4 ADDs (each adds one more same-shape f32 operand to the
  // previous result, which has no other reader) also when view nodes sit between the ADDs, which f3_match_addchain (adjacent
  // nodes only) stops at. Same operands in the same order for f3_addchain; *last gets the last ADD's index.
-@@ -6896,6 +6983,52 @@ static void glue_route_a(dpct::queue_ptr q, const ggml_tensor * ct, ggml_tensor
+@@ -7197,6 +7284,52 @@ static void glue_route_a(dpct::queue_ptr q, const ggml_tensor * ct, ggml_tensor
      });
  }
  
@@ -184,7 +186,7 @@
  static int glue_route_match_b(const ggml_cgraph * g, int i, bool * gather_first) {
      const ggml_tensor * gr = g->nodes[i], * tab = gr->src[0], * ids = gr->src[1];
      if (gr->op != GGML_OP_GET_ROWS || gr->type != GGML_TYPE_F32 || !ggml_is_contiguous(gr) || !tab || !ids) return -1;
-@@ -7275,6 +7408,41 @@ static int glue_mmv_match(ggml_backend_sycl_context & ctx, const ggml_cgraph * g
+@@ -7576,6 +7709,41 @@ static int glue_mmv_match(ggml_backend_sycl_context & ctx, const ggml_cgraph * g
      return n;
  }
  
@@ -226,15 +228,15 @@
  static bool glue_mmv_run(ggml_backend_sycl_context & ctx, ggml_cgraph * g, const int * idx, int n) {
      const ggml_tensor * src1 = g->nodes[idx[0]]->src[1];
      ggml_sycl_q8w_multi m{};
-@@ -7372,6 +7540,7 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
+@@ -7673,6 +7841,7 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
  static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * sycl_ctx, ggml_cgraph * cgraph) {
-     ggml_sycl_set_main_device(sycl_ctx->device);
+     ggml_sycl_conv_window_match conv_window;
      g_moesum_n = 0;   // apply_fuse3.py: no CONT skip survives a graph
 +    g_glue_skip_n = 0;
- 
      for (int i = 0; i < cgraph->n_nodes; i++) {
          ggml_tensor * node = cgraph->nodes[i];
-@@ -7381,6 +7550,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+         if (ggml_sycl_is_view_or_noop(node)) {
+@@ -7681,6 +7850,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
              continue;
          }
@@ -244,9 +246,9 @@
 +            if (hit >= 0) { g_glue_skip[hit] = g_glue_skip[--g_glue_skip_n]; continue; }
 +        }
  
-         const int nodes_to_skip = ggml_sycl_fuse(*sycl_ctx, cgraph, i);
-         if (nodes_to_skip != 0) {
-@@ -7462,7 +7636,14 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+         // Run the window and cache updates at the convolution.
+         if (conv_window.concat == nullptr && node->op == GGML_OP_CONCAT &&
+@@ -7780,7 +7954,14 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          if (node->op == GGML_OP_CONT && fuse_route_gather_on()) {
              const int j = glue_route_match_a(cgraph, i);
              if (j > 0) {
@@ -262,7 +264,7 @@
                  i = j;
                  continue;
              }
-@@ -7565,14 +7746,24 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7889,14 +8070,24 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          }
          if (node->op == GGML_OP_CONT && fuse_moesum_on() && g_moesum_n < 8) {
              const int j = f3_match_moesum(cgraph, i);
@@ -290,7 +292,7 @@
                  continue;
              }
          }
-@@ -7668,6 +7859,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7992,6 +8183,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          if (node->op == GGML_OP_MUL_MAT && fuse_multi_mmv_on()) {
              int idx[3];
              const int n = glue_mmv_match(*sycl_ctx, cgraph, i, idx);
@@ -302,6 +304,8 @@
              if (n >= 2 && glue_mmv_run(*sycl_ctx, cgraph, idx, n)) {
                  i = idx[n - 1];
                  continue;
+diff --git a/ggml/src/ggml-sycl/lightning-indexer.cpp b/ggml/src/ggml-sycl/lightning-indexer.cpp
+index 823b713ca..56307c613 100644
 --- a/ggml/src/ggml-sycl/lightning-indexer.cpp
 +++ b/ggml/src/ggml-sycl/lightning-indexer.cpp
 @@ -144,6 +144,69 @@ static void lightning_indexer_f32_sycl(
@@ -393,9 +397,11 @@
      lightning_indexer_f32_sycl(
              (const char *) q->data, (const char *) k->data,
              (const char *) w->data, (const char *) m->data, (float *) dst->data,
+diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
+index cd378415e..81b5baf2b 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -1446,6 +1446,93 @@ static void reorder_mul_mat_vec_q8_0_q8_1_wide_ncols_multi_sycl(const ggml_sycl_
+@@ -1261,6 +1261,93 @@ static void reorder_mul_mat_vec_q8_0_q8_1_wide_ncols_multi_sycl(const ggml_sycl_
          });
  }
  
@@ -489,7 +495,7 @@
  bool ggml_sycl_q8w_multi_enabled() {
      return ggml_sycl_q8w_enabled() && ggml_sycl_q8w_ncols_enabled();
  }
-@@ -3563,6 +3650,187 @@ static void launch_mul_mat_vec_q8_0_soa_moe(
+@@ -3301,6 +3388,187 @@ static void launch_mul_mat_vec_q8_0_soa_moe(
      else                           go(std::integral_constant<int, WARP_SIZE / 4>{});
  }
  
@@ -677,6 +683,8 @@
  static bool ggml_sycl_moe_q2w_enabled() {
      static const bool v = [] { const char * e = getenv("GGML_SYCL_MOE_Q2W"); return e && atoi(e) != 0; }();
      return v;
+diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
+index 2b5efd26e..615d7bfa6 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
 @@ -77,6 +77,21 @@ bool ggml_sycl_q8w_multi_enabled();
@@ -701,6 +709,8 @@
  // Fused dense-FFN GEMV: writes glu(gate . y, up . y) instead of the two mat-vec results.
  // vx / vgate must share shape, stride and reorder layout. Returns false if unhandled.
  bool ggml_sycl_mul_mat_vec_q_glu_reorder(
+diff --git a/ggml/src/ggml-sycl/topk-radix.cpp b/ggml/src/ggml-sycl/topk-radix.cpp
+index a2b37f782..9082c1244 100644
 --- a/ggml/src/ggml-sycl/topk-radix.cpp
 +++ b/ggml/src/ggml-sycl/topk-radix.cpp
 @@ -51,6 +51,7 @@ static void top_k_radix_select_f32(
@@ -807,9 +817,11 @@
                      slm.get_multi_ptr<sycl::access::decorated::no>().get(),
                      item_ct1);
              });
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0ebeffd8f..c9efb8410 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4240,7 +4240,7 @@ struct test_decode_glue : public test_case {
+@@ -4726,7 +4726,7 @@ struct test_decode_glue : public test_case {
      bool run_whole_graph() override { return true; }
      std::string vars() override { return VARS_TO_STR4(pattern, n, T, variant); }
      // multi_mmv: the reference quantizes the activations its own way (as test_mul_mat's q8_0 cases)
@@ -818,7 +830,7 @@
  
      test_decode_glue(std::string pattern, int64_t n, int64_t T, bool variant = false)
          : pattern(std::move(pattern)), n(n), T(T), variant(variant) {}
-@@ -4371,6 +4371,48 @@ struct test_decode_glue : public test_case {
+@@ -4857,6 +4857,48 @@ struct test_decode_glue : public test_case {
              ggml_set_name(out, "out");
              return out;
          }
@@ -867,7 +879,7 @@
          GGML_ABORT("unknown pattern %s", pattern.c_str());
      }
  
-@@ -9898,6 +9940,23 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -12335,6 +12377,23 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_decode_glue("multi_mmv", 256, T, true));
      }
      test_cases.emplace_back(new test_decode_glue("multi_mmv", 2560, 2));
@@ -891,10 +903,10 @@
  
      // fused add + unary + mul: the delta-net alpha gate, bias and scale broadcast over dim 0
      for (ggml_unary_op op : { GGML_UNARY_OP_SILU, GGML_UNARY_OP_SIGMOID, GGML_UNARY_OP_SOFTPLUS }) {
-@@ -12751,6 +12810,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16495,6 +16554,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+             test_cases.emplace_back(new test_top_k_mask(GGML_TYPE_F16, n_kv, 0, 0, 2048, 0, false, nb, 1, 1, true));
          }
      }
- 
 +    // patch 40: decode-step indexer and block top-k at short and long context
 +    for (int kv : { 768, 3072, 15000 }) {
 +        for (int bs : { 1, 2 }) {
@@ -902,7 +914,6 @@
 +        }
 +        test_cases.emplace_back(new test_top_k(GGML_TYPE_F32, {kv, 2, 1, 1}, 513));
 +    }
-+
+ 
      // launch-overhead isolation: single L2_NORM launch vs batched siblings at the GDN
      // production shape (strided qkv views) -- perf-mode only, the eval list has its own
-     // 2/4-wide coverage

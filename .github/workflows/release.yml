@@ -47,7 +47,7 @@ env:
   # fetches (keep in sync with that script). The engine's sources name the SOA types, so each job below
   # applies .github/scripts/soa-enums.patch to the fetched tree (declaring the enums is all a CPU/CUDA
   # build needs; the SOA layout is Intel-SYCL-only and env-gated at runtime). See ci.yml's header comment.
-  LLAMA_SHA: a0e6dc7384edb8f5d927155e1d26c10b4a310e6d
+  LLAMA_SHA: 81a22ceb7bf3026860664cc08d8918849c7ad65d
   CUDA_ARCHS: "75;80;86;89;90;120"                      # Turing to Blackwell; in the cache keys as sm75-120
   GGML_FLAGS: >-
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF

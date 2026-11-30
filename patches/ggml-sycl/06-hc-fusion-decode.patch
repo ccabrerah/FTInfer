@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/fusion.cpp b/ggml/src/ggml-sycl/fusion.cpp
-index 2146c2d..7f9b0bf 100644
+index 0c9963d0b..09d3ea67e 100644
 --- a/ggml/src/ggml-sycl/fusion.cpp
 +++ b/ggml/src/ggml-sycl/fusion.cpp
-@@ -103,9 +103,11 @@ static const char * hc_norm_decline(const ggml_cgraph * cgraph, int i, bool * tw
+@@ -121,9 +121,11 @@ static const char * hc_norm_decline(const ggml_cgraph * cgraph, int i, bool * tw
          if (t->type != GGML_TYPE_F32) return "not F32";
          if (t->ne[3] != 1) return "4-D";
      }

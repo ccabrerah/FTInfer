@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index c7e8ead..cad494e 100644
+index 18cec1c6e..cd9696604 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -70,6 +70,155 @@
+@@ -75,6 +75,155 @@
  #include "ggml-sycl/sdattn.hpp"
  #include "ggml-sycl/topkwg.hpp"
  
@@ -158,15 +158,15 @@ index c7e8ead..cad494e 100644
  static bool ggml_sycl_fuse_hc_mix_on() {
      static const bool on = [] { const char * e = getenv("GGML_SYCL_FUSE_HC_MIX"); return e && atoi(e) != 0; }();
      return on;
-@@ -6574,6 +6723,7 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
+@@ -6867,6 +7016,7 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
  
  static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * sycl_ctx, ggml_cgraph * cgraph) {
-     ggml_sycl_set_main_device(sycl_ctx->device);
+     ggml_sycl_conv_window_match conv_window;
 +    g_moesum_n = 0;   // apply_fuse3.py: no CONT skip survives a graph
- 
      for (int i = 0; i < cgraph->n_nodes; i++) {
          ggml_tensor * node = cgraph->nodes[i];
-@@ -6682,6 +6832,39 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+         if (ggml_sycl_is_view_or_noop(node)) {
+@@ -6998,6 +7148,39 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i++;
              continue;
          }

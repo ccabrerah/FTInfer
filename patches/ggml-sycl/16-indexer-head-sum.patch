@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index cad494e..60c7bfc 100644
+index cd9696604..512ba2056 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -223,6 +223,55 @@ static bool ggml_sycl_fuse_hc_mix_on() {
+@@ -228,6 +228,55 @@ static bool ggml_sycl_fuse_hc_mix_on() {
      static const bool on = [] { const char * e = getenv("GGML_SYCL_FUSE_HC_MIX"); return e && atoi(e) != 0; }();
      return on;
  }
@@ -58,7 +58,7 @@ index cad494e..60c7bfc 100644
  #include "ggml-sycl/presets.hpp"
  #include "ggml-sycl/quantize.hpp"
  #include "ggml-sycl/repeat_back.hpp"
-@@ -6881,6 +6930,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -7197,6 +7246,15 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
                  continue;
              }
          }

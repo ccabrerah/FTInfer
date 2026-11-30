@@ -225,10 +225,18 @@ index 1bd66fb31..9bc288e3e 100644
      GGML_SYCL_DEBUG("[SYCL] call %s op->op=%s op->type=%s -> %s\n", __func__, ggml_op_name(op->op),
                      ggml_type_name(op->type), res ? "true" : "false");
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 8e8046fef..772c85301 100644
+index 8e8046fef..3a59a6b7c 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -2790,7 +2790,27 @@ static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
+@@ -2748,6 +2748,7 @@ bool ggml_sycl_mul_mat_vec_q_id_supports_type(enum ggml_type src0_type) {
+         case GGML_TYPE_Q5_1:
+         case GGML_TYPE_Q8_0:
+         case GGML_TYPE_Q2_0:
++        case GGML_TYPE_Q2_0_SOA:     // patch 09: SOA experts, device-side ids (old tree: no type gate here)
+         case GGML_TYPE_Q2_K:
+         case GGML_TYPE_Q3_K:
+         case GGML_TYPE_Q4_K:
+@@ -2790,7 +2791,27 @@ static __dpct_inline__ int q2_0_expand_byte(const uint32_t q) {
      return (int) ((q & 0x3u) | (((q >> 2) & 0x3u) << 8) | (((q >> 4) & 0x3u) << 16) | (((q >> 6) & 0x3u) << 24));
  }
  
@@ -257,7 +265,7 @@ index 8e8046fef..772c85301 100644
  static void mul_mat_vec_q2_0_moe_wide(
      const void * __restrict__ vx_base, const void * __restrict__ vy_base,
      float * __restrict__ dst_base, const int32_t * __restrict__ ids_dev,
-@@ -2812,14 +2832,10 @@ static void mul_mat_vec_q2_0_moe_wide(
+@@ -2812,14 +2833,10 @@ static void mul_mat_vec_q2_0_moe_wide(
      const int blocks_per_row = ncols / QK2_0;
      float acc = 0.0f;
      if (row < nrows) {
@@ -274,7 +282,7 @@ index 8e8046fef..772c85301 100644
              const block_q8_1 * y0 = y + 2 * b;
              const block_q8_1 * y1 = y0 + 1;
              const int * u0 = (const int *) y0->qs;
-@@ -2835,7 +2851,6 @@ static void mul_mat_vec_q2_0_moe_wide(
+@@ -2835,7 +2852,6 @@ static void mul_mat_vec_q2_0_moe_wide(
              }
              const sycl::float2 ds0 = y0->ds.convert<float, sycl::rounding_mode::automatic>();
              const sycl::float2 ds1 = y1->ds.convert<float, sycl::rounding_mode::automatic>();
@@ -282,7 +290,7 @@ index 8e8046fef..772c85301 100644
              acc += d * ((s0 * ds0.x() - ds0.y()) + (s1 * ds1.x() - ds1.y()));
          }
      }
-@@ -2853,7 +2868,7 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -2853,7 +2869,7 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
      const void * vx_base, const void * vy, const int32_t * ids_dev,
      float * dst_base, const int ncols, const int nrows, const int n_experts_used,
      const size_t expert_weight_stride, const size_t dst_row_stride,
@@ -291,7 +299,7 @@ index 8e8046fef..772c85301 100644
      const int blocks_per_row = ncols / QK2_0;
      constexpr int SG_PER_WG = 4;   // subgroups per work-group
      auto go = [&](auto lpr_tag) {
-@@ -2865,7 +2880,9 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -2865,7 +2881,9 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
          stream->submit([&](sycl::handler & cgh) {
              cgh.parallel_for(sycl::nd_range<3>(block_nums * block_dims, block_dims),
                  [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
@@ -302,7 +310,7 @@ index 8e8046fef..772c85301 100644
                          expert_weight_stride, dst_row_stride, src1_row_stride, item);
                  });
          });
-@@ -2881,11 +2898,7 @@ static bool ggml_sycl_moe_q2w_enabled() {
+@@ -2881,11 +2899,7 @@ static bool ggml_sycl_moe_q2w_enabled() {
  
  
  // ---- fused gate + up + SwiGLU, q2_0 MoE, one token (see apply_moeglu.py) ----
@@ -315,7 +323,7 @@ index 8e8046fef..772c85301 100644
      const block_q8_1 * y1 = y0 + 1;
      const int * u0 = (const int *) y0->qs;
      const int * u1 = (const int *) y1->qs;
-@@ -2896,10 +2909,10 @@ static __dpct_inline__ float q2_0_block_dot(const block_q2_0 * bx, const block_q
+@@ -2896,10 +2910,10 @@ static __dpct_inline__ float q2_0_block_dot(const block_q2_0 * bx, const block_q
      for (int k = 0; k < 8; k++) s1 = dpct::dp4a(q2_0_expand_byte((w[2 + k / 4] >> (8 * (k % 4))) & 0xFFu), u1[k], s1);
      const sycl::float2 ds0 = y0->ds.convert<float, sycl::rounding_mode::automatic>();
      const sycl::float2 ds1 = y1->ds.convert<float, sycl::rounding_mode::automatic>();
@@ -328,7 +336,7 @@ index 8e8046fef..772c85301 100644
  static void mul_mat_vec_q2_0_moe_glu_wide(
      const void * __restrict__ vx_gate, const void * __restrict__ vx_up, const void * __restrict__ vy,
      float * __restrict__ dst_base, const int32_t * __restrict__ ids_dev, const int ncols, const int nrows,
-@@ -2916,11 +2929,15 @@ static void mul_mat_vec_q2_0_moe_glu_wide(
+@@ -2916,11 +2930,15 @@ static void mul_mat_vec_q2_0_moe_glu_wide(
      const int blocks_per_row = ncols / QK2_0;
      float g = 0.0f, u = 0.0f;
      if (row < nrows) {
@@ -348,7 +356,7 @@ index 8e8046fef..772c85301 100644
          }
      }
  #pragma unroll
-@@ -2937,7 +2954,8 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
+@@ -2937,7 +2955,8 @@ bool ggml_sycl_moe_q2w_on() { return ggml_sycl_moe_q2w_enabled(); }
  
  void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up, const void * vy, const int32_t * ids_dev,
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
@@ -358,7 +366,7 @@ index 8e8046fef..772c85301 100644
      const int blocks_per_row = ncols / QK2_0;
      constexpr int SG_PER_WG = 4;
      auto go = [&](auto lpr_tag) {
-@@ -2949,7 +2967,9 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
+@@ -2949,7 +2968,9 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
          stream->submit([&](sycl::handler & cgh) {
              cgh.parallel_for(sycl::nd_range<3>(block_nums * block_dims, block_dims),
                  [=](sycl::nd_item<3> item) [[sycl::reqd_sub_group_size(WARP_SIZE)]] {
@@ -369,7 +377,7 @@ index 8e8046fef..772c85301 100644
                          stride_gate, stride_up, dst_row_stride, item);
                  });
          });
-@@ -3000,6 +3020,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -3000,6 +3021,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;

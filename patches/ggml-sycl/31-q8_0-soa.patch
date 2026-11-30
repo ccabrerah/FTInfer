@@ -79,10 +79,10 @@ index f0826507d..7b2170d27 100644
                  (src0->type == GGML_TYPE_IQ4_NL_SOA && src1->type == GGML_TYPE_IQ4_NL)) &&
                 ggml_is_contiguous(src0) && ggml_is_contiguous(src1)) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 4fde2ccca..e6964695a 100644
+index 38ba8b7ec..b3a427834 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -1092,41 +1092,59 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
+@@ -1094,41 +1094,59 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
  // slices must be packed (the MUL_MAT_ID weights the engine builds, and 1-D transfer handles, are).
  // patch 17: IQ4_NL_SOA uses the same layout -- an iq4_nl block is a 2-byte scale and 16 code bytes, like q2_0's --
  // with 32 elements per block instead of 64.
@@ -159,7 +159,7 @@ index 4fde2ccca..e6964695a 100644
  
  static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
                                                  ggml_tensor *tensor,
-@@ -1171,7 +1189,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+@@ -1173,7 +1191,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
          uint8_t * tmp = sycl::malloc_device<uint8_t>(size, *stream);
          GGML_ASSERT(tmp);
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(tmp, data, size).wait()));
@@ -168,7 +168,7 @@ index 4fde2ccca..e6964695a 100644
          SYCL_CHECK(CHECK_TRY_ERROR(stream->wait()));
          sycl::free(tmp, *stream);
          return;
-@@ -1255,7 +1273,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
+@@ -1257,7 +1275,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
          SYCL_CHECK(CHECK_TRY_ERROR(dpct::dev_mgr::instance().get_device(ctx->device).queues_wait_and_throw()));
          uint8_t * tmp = sycl::malloc_device<uint8_t>(size, *stream);
          GGML_ASSERT(tmp);
@@ -177,7 +177,7 @@ index 4fde2ccca..e6964695a 100644
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(data, tmp, size).wait()));
          sycl::free(tmp, *stream);
          return;
-@@ -5373,6 +5391,12 @@ static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tenso
+@@ -5375,6 +5393,12 @@ static void opt_for_reorder_id(ggml_backend_sycl_context * ctx, const ggml_tenso
      if (!g_ggml_sycl_enable_optimize || !ctx->opt_feature.reorder) {
          return;
      }
@@ -190,7 +190,34 @@ index 4fde2ccca..e6964695a 100644
      if (src0->type != GGML_TYPE_Q8_0 && src0->type != GGML_TYPE_Q3_K && src0->type != GGML_TYPE_Q4_K &&
          src0->type != GGML_TYPE_Q5_K && src0->type != GGML_TYPE_Q6_K && src0->type != GGML_TYPE_MXFP4) {
          return;
-@@ -6935,7 +6959,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
+@@ -5986,11 +6010,25 @@ static bool ggml_sycl_mul_mat_id_mmvq_eligible(
+     return true;
+ }
+ 
++// patches 09/17/31: the launch conditions of the SOA one-token MoE kernels in ggml_sycl_mul_mat_vec_q_id (mmvq.cpp); ncols = ne00
++static bool mmid_soa_kernel_accepts(const ggml_tensor * src0) {
++    const int64_t nc = src0->ne[0];
++    switch (src0->type) {
++        case GGML_TYPE_Q8_0_SOA:   return nc % QK8_0 == 0 && (((uintptr_t) src0->data | src0->nb[2]) % 16) == 0;
++        case GGML_TYPE_IQ4_NL_SOA: return nc % QK4_NL == 0;
++        case GGML_TYPE_Q2_0_SOA:   return nc % QK2_0 == 0;
++        default:                   return true;
++    }
++}
++
+ // returns true when ggml_sycl_mul_mat_id takes the fused MMVQ path
+ static bool ggml_sycl_mul_mat_id_should_use_mmvq(const ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
++    // SOA experts (listed in ggml_sycl_mul_mat_vec_q_id_supports_type): only when their kernel will not decline at launch,
++    // since the dispatcher asserts on a promised path that declines
+     return ggml_sycl_mul_mat_id_mmvq_eligible(src0, dst->src[1], dst->src[2], dst) &&
+-           ggml_sycl_mul_mat_vec_q_id_supports_type(src0->type);
++           ggml_sycl_mul_mat_vec_q_id_supports_type(src0->type) &&
++           (!ggml_sycl_is_soa(src0->type) || mmid_soa_kernel_accepts(src0));
+ }
+ 
+ // Fused MoE TG fast path. Returns false to fall back to the per-expert loop below.
+@@ -6937,7 +6975,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
          GGML_ASSERT(q2_0_soa_geometry(tensor, offset, size, bps, nslices) && "Q2_0_SOA: whole packed slices only");
          ggml_sycl_pool_alloc<uint8_t> tmp(sycl_ctx->pool(), size);
          SYCL_CHECK(CHECK_TRY_ERROR(stream->memcpy(tmp.get(), data, size)));
@@ -200,10 +227,18 @@ index 4fde2ccca..e6964695a 100644
      }
      SYCL_CHECK(CHECK_TRY_ERROR(
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index c4441d6fe..63602b992 100644
+index 7286a6440..4dbade3dd 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3122,6 +3122,86 @@ static void launch_mul_mat_vec_iq4_nl_soa_moe(
+@@ -2889,6 +2889,7 @@ bool ggml_sycl_mul_mat_vec_q_id_supports_type(enum ggml_type src0_type) {
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_Q2_0_SOA:     // patch 09: SOA experts, device-side ids (old tree: no type gate here)
+         case GGML_TYPE_IQ4_NL_SOA:   // patch 17
++        case GGML_TYPE_Q8_0_SOA:     // patch 31
+         case GGML_TYPE_Q2_K:
+         case GGML_TYPE_Q3_K:
+         case GGML_TYPE_Q4_K:
+@@ -3128,6 +3129,86 @@ static void launch_mul_mat_vec_iq4_nl_soa_moe(
      else                           go(std::integral_constant<int, WARP_SIZE / 4>{});
  }
  
@@ -290,7 +325,7 @@ index c4441d6fe..63602b992 100644
  static bool ggml_sycl_moe_q2w_enabled() {
      static const bool v = [] { const char * e = getenv("GGML_SYCL_MOE_Q2W"); return e && atoi(e) != 0; }();
      return v;
-@@ -3253,6 +3333,12 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -3259,6 +3340,12 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;

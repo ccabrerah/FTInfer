@@ -50,10 +50,10 @@ index fd01067d8..e53cf30f4 100644
              return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0, dst_t>;
          case GGML_TYPE_Q2_0:
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 512ba2056..95ed1950d 100644
+index 874d845c9..24f9f7563 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -1090,11 +1090,16 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
+@@ -1092,11 +1092,16 @@ static bool ggml_sycl_buffer_init_staging(ggml_backend_sycl_buffer_context * ctx
  // ---- Q2_0_SOA (see scripts/box/q2soa/apply_q2soa.py) ----
  // A tensor's slices: blocks per 2-D slice, and how many slices. Writes and reads must cover whole slices, and the
  // slices must be packed (the MUL_MAT_ID weights the engine builds, and 1-D transfer handles, are).
@@ -72,7 +72,7 @@ index 512ba2056..95ed1950d 100644
      if (t->ne[2] > 1 && t->nb[2] != slice_bytes) return false;
      if (t->ne[3] > 1 && t->nb[3] != slice_bytes * t->ne[2]) return false;
      return offset == 0 && size == slice_bytes * (size_t) nslices;
-@@ -1160,7 +1165,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+@@ -1162,7 +1167,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
  
      auto stream = &(dpct::dev_mgr::instance().get_device(ctx->device).default_queue());
      SYCL_CHECK(CHECK_TRY_ERROR(dpct::dev_mgr::instance().get_device(ctx->device).queues_wait_and_throw()));
@@ -81,7 +81,7 @@ index 512ba2056..95ed1950d 100644
          int64_t bps, nslices;
          GGML_ASSERT(q2_0_soa_geometry(tensor, offset, size, bps, nslices) && "Q2_0_SOA: whole packed slices only");
          uint8_t * tmp = sycl::malloc_device<uint8_t>(size, *stream);
-@@ -1197,7 +1202,9 @@ static void ggml_backend_sycl_buffer_set_tensor_2d(ggml_backend_buffer_t buffer,
+@@ -1199,7 +1204,9 @@ static void ggml_backend_sycl_buffer_set_tensor_2d(ggml_backend_buffer_t buffer,
      const char * src = (const char *) data;
      ggml_sycl_set_device(ctx->device);
  
@@ -92,7 +92,7 @@ index 512ba2056..95ed1950d 100644
          // dst rows not contiguous, row larger than a staging slot, or no staging: same as the generic fallback
          for (size_t i = 0; i < n_copies; ++i) {
              ggml_backend_sycl_buffer_set_tensor(buffer, tensor, src + i * stride_data, offset + i * stride_tensor, size);
-@@ -1241,7 +1248,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
+@@ -1243,7 +1250,7 @@ static void ggml_backend_sycl_buffer_get_tensor(ggml_backend_buffer_t buffer,
      ggml_backend_sycl_buffer_context * ctx = ( ggml_backend_sycl_buffer_context *)buffer->context;
  
      ggml_sycl_set_device(ctx->device);
@@ -101,7 +101,7 @@ index 512ba2056..95ed1950d 100644
          int64_t bps, nslices;
          GGML_ASSERT(q2_0_soa_geometry(tensor, offset, size, bps, nslices) && "Q2_0_SOA: whole packed slices only");
          auto stream = &(dpct::dev_mgr::instance().get_device(ctx->device).default_queue());
-@@ -5414,7 +5421,7 @@ static bool can_use_xmx_batch(int device, const ggml_tensor * src0, const ggml_t
+@@ -5416,7 +5423,7 @@ static bool can_use_xmx_batch(int device, const ggml_tensor * src0, const ggml_t
  }
  
  static bool can_use_mul_mat_vec_q(int device, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
@@ -110,7 +110,7 @@ index 512ba2056..95ed1950d 100644
             src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
             (src1->ne[1] <= MMVQ_MAX_BATCH_SIZE || can_use_xmx_batch(device, src0, src1));
  }
-@@ -6900,7 +6907,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
+@@ -6902,7 +6909,7 @@ static void ggml_backend_sycl_set_tensor_async(ggml_backend_t backend,
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
      const queue_ptr stream = sycl_ctx->stream(sycl_ctx->device, 0);
@@ -119,7 +119,7 @@ index 512ba2056..95ed1950d 100644
          // the upload lands in a pool scratch and is reordered into place; the scratch goes back to the pool at
          // once, which is safe on this in-order queue (anything that reuses it is enqueued after the reorder)
          int64_t bps, nslices;
-@@ -6927,7 +6934,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
+@@ -6929,7 +6936,7 @@ static void ggml_backend_sycl_get_tensor_async(ggml_backend_t backend,
      GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor).c_str());
      GGML_SYCL_DEBUG(" size=%zu offset=%zu\n", size, offset);
      ggml_backend_sycl_context * sycl_ctx = (ggml_backend_sycl_context *)backend->context;
@@ -128,7 +128,7 @@ index 512ba2056..95ed1950d 100644
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
  
      GGML_ASSERT(buf->buft == ggml_backend_sycl_buffer_type(sycl_ctx->device) && "unsupported buffer type");
-@@ -8274,7 +8281,7 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -8276,7 +8283,7 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
  static bool ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
      // Q2_0_SOA is a weight layout: only the weight of MUL_MAT / MUL_MAT_ID, as whole packed slices
      for (int i = 0; i < GGML_MAX_SRC; i++) {
@@ -137,7 +137,7 @@ index 512ba2056..95ed1950d 100644
              if (i != 0 || (op->op != GGML_OP_MUL_MAT && op->op != GGML_OP_MUL_MAT_ID)) return false;
              int64_t bps, ns;
              if (!q2_0_soa_geometry(op->src[0], 0, ggml_nbytes(op->src[0]), bps, ns)) return false;
-@@ -8283,7 +8290,7 @@ static bool ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -8285,7 +8292,7 @@ static bool ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const g
              if (op->op == GGML_OP_MUL_MAT && ns != 1) return false;
          }
      }
@@ -147,10 +147,18 @@ index 512ba2056..95ed1950d 100644
      GGML_SYCL_DEBUG("[SYCL] call %s op->op=%s op->type=%s -> %s\n", __func__, ggml_op_name(op->op),
                      ggml_type_name(op->type), res ? "true" : "false");
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 772c85301..6fbd783a7 100644
+index 3a59a6b7c..97b438d34 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -2891,6 +2891,102 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
+@@ -2749,6 +2749,7 @@ bool ggml_sycl_mul_mat_vec_q_id_supports_type(enum ggml_type src0_type) {
+         case GGML_TYPE_Q8_0:
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_Q2_0_SOA:     // patch 09: SOA experts, device-side ids (old tree: no type gate here)
++        case GGML_TYPE_IQ4_NL_SOA:   // patch 17
+         case GGML_TYPE_Q2_K:
+         case GGML_TYPE_Q3_K:
+         case GGML_TYPE_Q4_K:
+@@ -2892,6 +2893,102 @@ static void launch_mul_mat_vec_q2_0_moe_wide(
      else                             go(std::integral_constant<int, WARP_SIZE / 2>{});
  }
  
@@ -253,7 +261,7 @@ index 772c85301..6fbd783a7 100644
  static bool ggml_sycl_moe_q2w_enabled() {
      static const bool v = [] { const char * e = getenv("GGML_SYCL_MOE_Q2W"); return e && atoi(e) != 0; }();
      return v;
-@@ -3020,6 +3116,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
+@@ -3021,6 +3118,11 @@ bool ggml_sycl_mul_mat_vec_q_id(
                  vx_base, vy, ids_dev, dst_base, ncols, nrows, n_experts_used,
                  expert_weight_stride, dst_row_stride, src1_row_stride, stream);
              return true;

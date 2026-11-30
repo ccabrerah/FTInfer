@@ -72,6 +72,9 @@ struct tier_view {
 struct expert_cache_stats {
     uint64_t lookups = 0, hits = 0, misses = 0;
     uint64_t bytes_from_disk = 0;
+    // bytes_from_disk by where the read was issued: a decode fetch's misses, a deferred miss read synchronously, a prompt
+    // batch's misses (fetch_batch), the speculative prefetch
+    uint64_t bytes_disk_fetch = 0, bytes_disk_now = 0, bytes_disk_batch = 0, bytes_disk_pf = 0;
     uint64_t cold_tier_reads = 0;
     uint64_t evictions = 0;
     uint64_t gpu_hits = 0;      // served from the VRAM tier

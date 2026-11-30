@@ -77,15 +77,15 @@ bool expert_cache::init(const model_index * hot, const model_index * cold,
     cold_ = cfg.use_cold_tier ? cold : nullptr;
     cfg_  = cfg;
 
-    if (!io_hot_.init(hot->shard_paths(), cfg.queue_depth, /*direct_io=*/true, err, cfg.io_backend)) return false;
+    if (!io_hot_.init(hot->shard_paths(), cfg.queue_depth, io_direct_requested(), err, cfg.io_backend)) return false;
     {
         // The prefetch reads either file: hot shards first, the cold ones after.
         std::vector<std::string> pfp = hot->shard_paths();
         n_hot_shards_ = (uint32_t) pfp.size();
         if (cold_) for (const auto & p : cold_->shard_paths()) pfp.push_back(p);
-        if (!io_pf_.init(pfp, cfg.queue_depth, /*direct_io=*/true, err, cfg.io_backend)) return false;
+        if (!io_pf_.init(pfp, cfg.queue_depth, io_direct_requested(), err, cfg.io_backend)) return false;
     }
-    if (cold_ && !io_cold_.init(cold_->shard_paths(), cfg.queue_depth, true, err, cfg.io_backend)) {
+    if (cold_ && !io_cold_.init(cold_->shard_paths(), cfg.queue_depth, io_direct_requested(), err, cfg.io_backend)) {
         fprintf(stderr, "[fti] cold tier disabled: %s\n", err.c_str());
         cold_ = nullptr;
         err.clear();
@@ -1148,7 +1148,7 @@ bool expert_cache::fetch_begin(uint32_t layer, const uint32_t * expert_ids, uint
             if (!br.valid()) return false;
             push_pieces(io_request{ br.shard, br.offset, br.nbytes, base + lp.part_off[q], (uint64_t) n_miss },
                         [&](const io_request & p) { req_cold[n_req] = take_cold; reqs[n_req++] = p; });
-            st_.bytes_from_disk += br.nbytes;
+            st_.bytes_from_disk += br.nbytes; st_.bytes_disk_fetch += br.nbytes;
         }
         fill_handle(lp, (uint32_t) v, out[i]);
         miss_slot[n_miss]   = (uint32_t) v;
@@ -1208,7 +1208,7 @@ bool expert_cache::read_block_now(layer_pool & lp, uint32_t layer, int32_t slot,
         const byte_range br = hot_->expert_range(layer, expert, (expert_part) q);
         if (!br.valid()) return false;
         reqs[q] = io_request{ br.shard, br.offset, br.nbytes, base + lp.part_off[q], 0 };
-        st_.bytes_from_disk += br.nbytes;
+        st_.bytes_from_disk += br.nbytes; st_.bytes_disk_now += br.nbytes;
     }
     size_t submitted = 0; uint64_t tags[16]; size_t reaped = 0;
     while (submitted < EXPERT_NPARTS) {
@@ -1262,7 +1262,7 @@ bool expert_cache::fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint
             reqs.push_back(io_request{ br.shard, br.offset, br.nbytes, base + lp.part_off[q], 0 });
             out[i].part[q] = base + lp.part_off[q] + lp.part_pay[q];
             out[i].type[q] = lp.part_type[q];
-            st_.bytes_from_disk += br.nbytes;
+            st_.bytes_from_disk += br.nbytes; st_.bytes_disk_batch += br.nbytes;
         }
         out[i].buffer = adopt >= 0 ? arena_buf_ : nullptr; out[i].on_gpu = false; out[i].from_cold = false; out[i].slot = adopt;
         if (adopt >= 0) {
@@ -2076,7 +2076,7 @@ void expert_cache::prefetch_begin(const pf_set * sets, uint32_t n_sets) {
                 if (!br.valid()) continue;
                 push_pieces(io_request{ br.shard + (pf_cold ? (int) n_hot_shards_ : 0), br.offset, br.nbytes, base + lp.part_off[q], tag },
                             [&](const io_request & p) { reqs[n_req++] = p; ent.remaining++; });
-                st_.bytes_from_disk += br.nbytes;
+                st_.bytes_from_disk += br.nbytes; st_.bytes_disk_pf += br.nbytes;
             }
             if (ent.remaining == 0) {   // nothing to read: mark it now
                 if (lp.slot_expert[v] == (uint16_t) e) lp.slot_valid[v] = 1;

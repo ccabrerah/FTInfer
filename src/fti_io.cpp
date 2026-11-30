@@ -33,6 +33,11 @@ namespace fti {
 
 static uint64_t g_dio_align = 512;
 uint64_t dio_align() { return g_dio_align; }
+
+bool io_direct_requested() {
+    static const bool v = [] { const char * e = getenv("FTI_DIRECT_IO"); return e && atoi(e) != 0; }();
+    return v;
+}
 void     set_dio_align(uint64_t a) { g_dio_align = a == FTI_DIO_PAGE ? FTI_DIO_PAGE : 512; }
 
 #ifdef _WIN32

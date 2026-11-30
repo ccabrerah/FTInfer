@@ -81,7 +81,7 @@ bool prefill_streamer::init(const model_index * mi, unsigned io_workers, bool io
     const unsigned workers = io_workers ? io_workers : 8;
     const unsigned depth   = io_threads ? workers
                                         : (unsigned) std::max<size_t>(2 * PREFILL_READ_WINDOW, workers);
-    if (!io_.init(mi->shard_paths(), depth, /*direct_io=*/true, err,
+    if (!io_.init(mi->shard_paths(), depth, io_direct_requested(), err,
                   io_threads ? io_engine::backend::threads : io_engine::backend::uring)) {
         return false;
     }

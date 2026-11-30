@@ -171,6 +171,7 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_SEPARATE_STAGING` | Prefill staging in its own VRAM instead of lent from the expert tier. |
 | `FTI_SWEEP_FILE_ONLY` | The prefill sweep reads every expert from the file, not from the RAM tier. |
 | `FTI_PAGEABLE_ARENA` / `FTI_PREFILL_PAGEABLE` | RAM tier / prefill staging in pageable instead of pinned memory. |
+| `FTI_DIRECT_IO=1` | Expert, prefill and per-layer-embedding reads with O_DIRECT, bypassing the page cache (the default until 2026-11-30). Buffered is the default: RAM the tiers do not hold then caches the experts outside them; with O_DIRECT every miss, and every prompt batch's misses (which the tiers never admit), went to the NVMe again. |
 | `FTI_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
 | `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
 | `FTI_GRAPH_STASH` / `FTI_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB). |
@@ -213,6 +214,7 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_TRACE_PREFILL` | Per-layer statistics of the prefill activations. |
 | `FTI_ROUTE_DUMP=dir` (`FTI_ROUTE_STRIDE=k`) / `FTI_ROUTE_DUMP_DECODE=dir` | Dump prefill routing (every k-th token) / decode routing. |
 | `FTI_GRAPH_STATS=1\|2` | Op histogram of the first layer graphs (2: the op sequence). |
+| `FTI_REQ_PROFILE=1` | Server: after each request a `[fti-prof]` line with where its engine time went (prefill phases; decode layer graphs, CPU experts, I/O wait, promotions, host work), its expert lookups and hit rates, and the bytes read from disk by site (decode fetch, synchronous, prompt batch, prefetch). Deltas since the previous request: exact for requests that run one after another. |
 | `FTI_PF_PROFILE=layer` | Per-node timing of one layer's first prefill chunk graph. |
 | `FTI_PROFILE_MIN_US=N` | Smallest node delta the profilers print (default 8 us). |
 | `FTI_VRAM_AUDIT` | Every device buffer the engine holds after init. |

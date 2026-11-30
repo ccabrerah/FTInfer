@@ -8,9 +8,14 @@
 // which is exactly the size of one expert slice. So: explicit, batched,
 // slice-sized, O_DIRECT reads.
 //
-// O_DIRECT also keeps the kernel page cache out of the way. We manage the RAM
-// tier ourselves; letting the page cache mirror it would halve our effective
-// capacity on a 30 GB machine.
+// Reads go through the page cache by default (2026-11-30): the expert reads stay
+// explicit, batched and slice-sized, but buffered, so RAM the tiers do not hold
+// caches the experts outside them. With O_DIRECT (FTI_DIRECT_IO=1, the previous
+// default) every miss went to the NVMe again, and a prompt batch's misses, which
+// the tiers never admit, were read again for every prompt: 740 GB in one
+// benchmark whose experts outside the tiers totalled 7.7 GB, with 11 GB of RAM
+// unused. Page-cached copies of tier-resident blocks only take memory nothing
+// else wants, and the kernel reclaims them first.
 
 #include <condition_variable>
 #include <cstdint>
@@ -154,6 +159,9 @@ private:
     uint32_t         expect_[1024] = {};
     uint32_t         min_expect_ = 0;
 };
+
+// The expert, prefill and per-layer-embedding readers' mode: buffered unless FTI_DIRECT_IO=1.
+bool io_direct_requested();
 
 // Page-aligned allocation helper for O_DIRECT destination buffers.
 void * dio_alloc(size_t bytes);

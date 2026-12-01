@@ -2302,6 +2302,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         run_on(g, true); ggml_free(c);
     }
 
+    bool settle_deferred = false;   // split MoE: the previous layer's promotion settle, run after this layer's routing event
     int cur_res = 0;
     bool pending = false;
     std::vector<expert_handle> eh((size_t) (1 + MTP_MAX_DRAFTS) * U);   // a step's union of experts
@@ -2360,6 +2361,12 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             }
             if (ggml_backend_graph_compute_async(w_.backend(), lg.gf) != GGML_STATUS_SUCCESS) { err = "A2 compute failed"; return false; }
             ggml_backend_event_synchronize(a2_ev_);
+            if (settle_deferred) {   // every copy the previous layer queued sits before this event: landed
+                const auto tsp = std::chrono::steady_clock::now();
+                ec_.settle_promotions_landed();
+                t_settle_promo += std::chrono::duration<double>(std::chrono::steady_clock::now() - tsp).count();
+                settle_deferred = false;
+            }
             return true;
         };
         // A graph that speculatively runs an attention successor's block is shaped by the bucket too.
@@ -3191,7 +3198,10 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 if (t_rscale_) { const float one = 1.0f; ggml_backend_tensor_set(t_rscale_, &one, 0, 4); }
             }
             moe_gpu_settle();                      // t_pg_ is complete past this point
-            { const auto tsp = std::chrono::steady_clock::now(); ec_.settle_promotions_layer(); t_settle_promo += std::chrono::duration<double>(std::chrono::steady_clock::now() - tsp).count(); }   // the async H2D copies too; frees their RAM slots
+            // Split MoE: no device sync here -- it would drain A2 and leave the GPU idle while the host queues the next
+            // layer; the next layer settles after its routing event, behind which these copies were queued.
+            if (split_moe_ && packed) settle_deferred = true;
+            else { const auto tsp = std::chrono::steady_clock::now(); ec_.settle_promotions_layer(); t_settle_promo += std::chrono::duration<double>(std::chrono::steady_clock::now() - tsp).count(); }   // the async H2D copies too; frees their RAM slots
             static const bool nan_check = getenv("FTI_NAN_CHECK") != nullptr;
             if (nan_check) {   // diagnostic: where does a non-finite value first appear?
                 auto bad = [&](const float * v, size_t n) { for (size_t k = 0; k < n; k++) if (!std::isfinite(v[k])) return true; return false; };
@@ -3633,6 +3643,12 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         }
     }
     if (!decode) ec_.settle_promotions();   // warm-up promotions landed
+    if (settle_deferred) {   // the last layer's (split MoE)
+        const auto tsp = std::chrono::steady_clock::now();
+        ec_.settle_promotions_layer();
+        t_settle_promo += std::chrono::duration<double>(std::chrono::steady_clock::now() - tsp).count();
+        settle_deferred = false;
+    }
 
     if (deferred_wait_) { if (!ec_.fetch_end()) { err = "expert read failed"; return false; } deferred_wait_ = false; }
 

@@ -271,6 +271,9 @@ public:
     // this layer's promotions go to the side queue without waiting, and the previous layer's finish (they had a layer
     // to land). Same as settle_promotions() when the mode is off.
     void settle_promotions_layer();
+    // The same bookkeeping without the device sync, for a caller that knows every copy queued before has landed
+    // (the split decode MoE: the next layer's routing event, recorded behind them on the in-order queue).
+    void settle_promotions_landed();
     bool arena_pinned() const { return arena_pinned_; }
     // Every valid, hot block of `layer` in the RAM tier, with its payload pointers.
     // Main thread only; the pointers hold while nothing admits into that layer.
@@ -347,6 +350,7 @@ public:
     static uint32_t pack(uint32_t layer, uint32_t id) { return (layer << 16) | id; }
 
 private:
+    void settle_promotions_layer_impl(bool sync);
     // Per-layer slot pool. Every layer sees identical traffic (10 experts per
     // token), so each gets an equal *byte* share of the arena; slot counts then
     // differ because a few layers quantize ffn_down at Q8_0 and are bigger.

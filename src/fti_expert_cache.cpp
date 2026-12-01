@@ -1531,11 +1531,21 @@ void expert_cache::issue_readbacks() {
     }
 }
 
+void expert_cache::settle_promotions_landed() {
+    if (!d2d_) { settle_promotions(); return; }
+    if (pending_release_.empty() && pending_swaps_.empty() && landing_.empty()) return;
+    settle_promotions_layer_impl(/*sync=*/false);
+}
+
 void expert_cache::settle_promotions_layer() {
     if (!d2d_) { settle_promotions(); return; }
     if (pending_release_.empty() && pending_swaps_.empty() && landing_.empty()) return;
+    settle_promotions_layer_impl(/*sync=*/true);
+}
+
+void expert_cache::settle_promotions_layer_impl(bool sync) {
     const auto t0 = std::chrono::steady_clock::now();
-    ggml_backend_synchronize(cfg_.vram_backend);   // the uploads and the staging copies have landed
+    if (sync) ggml_backend_synchronize(cfg_.vram_backend);   // the uploads and the staging copies have landed
     pending_release_.clear();
     // the read-backs queued at the previous layer's settle have had a layer to land: free their ring entries
     if (!landing_.empty()) land_swaps();

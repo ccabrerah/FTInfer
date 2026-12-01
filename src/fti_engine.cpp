@@ -2112,7 +2112,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
     };
     upload_vtable(0);
     // The late fold of layer `prev`: its promoted experts, by slot, from
-    // t_gids_/t_gw_ (zeros when there were none: slot 0 with weight 0).
+    // t_gids_/t_gw_ (id -1 with weight 0 where there were none: a skipped slot).
     // Decode only: the batched paths compute every expert of a layer themselves
     // and leave t_gids_/t_gw_ holding the last decode step's values, and the
     // per-position view below is sized for a decode step's T of 1 or 2, not a
@@ -2866,7 +2866,9 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                     if (upload_skip && late_gpu.empty() && late_zero_rows_ >= T) {
                         n_upload_skip += 2;
                     } else {
-                        std::vector<int32_t> gids((size_t) U * T, 0); std::vector<float> gw((size_t) U * T, 0.0f);
+                        // Empty rows are id -1 (a skipped slot: every MoE kernel writes its row 0 and returns, patch 44)
+                        // rather than slot 0 at weight 0, which ran the fold over a whole expert in every layer graph.
+                        std::vector<int32_t> gids((size_t) U * T, -1); std::vector<float> gw((size_t) U * T, 0.0f);
                         for (int64_t j = 0; j < T; j++)
                             for (size_t k = 0; k < late_gpu.size(); k++) { gids[j * U + k] = eh[late_gpu[k]].slot; gw[j * U + k] = w_tok(late_gpu[k], j); }
                         if (p_gids_) {

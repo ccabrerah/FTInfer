@@ -1,0 +1,74 @@
+patch 44: a skipped slot (expert id -1) in the fork's own MoE kernels (Q2_0 wide, IQ4_NL / Q8_0 SOA at one and 2-4 tokens,
+Q2_0 gate+up+GLU wide): the dst row is written 0 and the work-group returns, as upstream's mul_mat_vec_q_moe does. The engine's
+late fold marks its empty rows -1, so a layer with nothing promoted pays three near-empty launches instead of a fold over slot 0.
+
+diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
+index 0db559750..460294dfa 100644
+--- a/ggml/src/ggml-sycl/mmvq.cpp
++++ b/ggml/src/ggml-sycl/mmvq.cpp
+@@ -3261,6 +3261,10 @@ static void mul_mat_vec_q2_0_moe_wide(
+     const char *       vx = (const char *) vx_base + (size_t) i02 * expert_weight_stride;
+     const block_q8_1 * y  = (const block_q8_1 *) ((const char *) vy_base + (size_t) expert_idx * src1_row_stride);
+     float *            dst = (float *) ((char *) dst_base + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int blocks_per_row = ncols / QK2_0;
+     float acc = 0.0f;
+@@ -3356,6 +3360,10 @@ static void mul_mat_vec_iq4_nl_soa_moe(
+     const uint8_t *    slice = (const uint8_t *) vx_base + (size_t) i02 * expert_weight_stride;
+     const block_q8_1 * y     = (const block_q8_1 *) ((const char *) vy_base + (size_t) expert_idx * src1_row_stride);
+     float *            dst   = (float *) ((char *) dst_base + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int bpr = ncols / QK4_NL;
+     const sycl::half * scales = (const sycl::half *) (slice + (size_t) nrows * bpr * 16);
+@@ -3446,6 +3454,10 @@ static void mul_mat_vec_q8_0_soa_moe(
+     const uint8_t *    slice = (const uint8_t *) vx_base + (size_t) i02 * expert_weight_stride;
+     const block_q8_1 * y     = (const block_q8_1 *) ((const char *) vy_base + (size_t) expert_idx * src1_row_stride);
+     float *            dst   = (float *) ((char *) dst_base + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int bpr = ncols / QK8_0;
+     const sycl::half * scales = (const sycl::half *) (slice + (size_t) nrows * bpr * QK8_0);
+@@ -3532,6 +3544,10 @@ static void mul_mat_vec_iq4_nl_soa_moe_t(
+     const uint8_t *    slice = (const uint8_t *) vx_base + (size_t) i02 * expert_weight_stride;
+     const block_q8_1 * y     = (const block_q8_1 *) ((const char *) vy_base + (size_t) tok * y_tok_stride + (size_t) expert_idx * src1_row_stride);
+     float *            dst   = (float *) ((char *) dst_base + (size_t) tok * dst_tok_stride + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int bpr = ncols / QK4_NL;
+     const sycl::half * scales = (const sycl::half *) (slice + (size_t) nrows * bpr * 16);
+@@ -3588,6 +3604,10 @@ static void mul_mat_vec_q8_0_soa_moe_t(
+     const uint8_t *    slice = (const uint8_t *) vx_base + (size_t) i02 * expert_weight_stride;
+     const block_q8_1 * y     = (const block_q8_1 *) ((const char *) vy_base + (size_t) tok * y_tok_stride + (size_t) expert_idx * src1_row_stride);
+     float *            dst   = (float *) ((char *) dst_base + (size_t) tok * dst_tok_stride + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int bpr = ncols / QK8_0;
+     const sycl::half * scales = (const sycl::half *) (slice + (size_t) nrows * bpr * QK8_0);
+@@ -3720,6 +3740,10 @@ static void mul_mat_vec_q2_0_moe_glu_wide(
+     const int t          = lane % LPR;
+     const block_q8_1 * y = (const block_q8_1 *) vy + (size_t) tok * y_tok_blocks;   // the token's input, shared by its experts
+     float * dst = (float *) ((char *) dst_base + (size_t) tok * dst_tok_stride + (size_t) expert_idx * dst_row_stride);
++    if (i02 < 0) {   // patch 44: a skipped slot (id -1, the engine's empty late-fold rows): its dst row is 0
++        if (row < nrows && t == 0) dst[row] = 0.0f;
++        return;
++    }
+ 
+     const int blocks_per_row = ncols / QK2_0;
+     float g = 0.0f, u = 0.0f;

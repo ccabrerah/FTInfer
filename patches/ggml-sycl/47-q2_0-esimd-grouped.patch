@@ -1,0 +1,81 @@
+patch 47: the fork's Q2_0 in the ESIMD grouped dequant-GEMM (GGML_SYCL_MMID_ESIMD, the kernel IQ4_NL and IQ3 take): two k
+steps a 64-value block, the block's scale loaded once, a step's 8 code bytes a row gathered, each k half decoded from one
+dword as (q - 1) * d rounded to half like patch 46's joint_matrix stage. Canonical layout only.
+
+diff --git a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
+index 37f87e377..e32a13473 100644
+--- a/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
++++ b/ggml/src/ggml-sycl/fused-gemm-esimd.cpp
+@@ -824,6 +824,53 @@ template <int MR> struct grouped_gemm_esimd_a<block_iq3_xxs, MR> {
+     }
+ };
+ 
++// Patch 47, the fork's Q2_0: [d 2][qs 16] per 64 values, value j in bits 2*(j % 4) of byte j / 4, (q - 1) * d. Two k
++// steps a block: step j of a block is bytes 8j .. 8j + 7, k half h of it dword h of those. The value is the f32 product
++// rounded to half, as the joint_matrix stage (patch 46) rounds it.
++template <int MR> struct grouped_gemm_esimd_a<block_q2_0, MR> {
++    static constexpr bool supported = true;
++    static constexpr int  qk        = QK2_0;
++    static constexpr bool whole     = false;
++    static constexpr int  slm_bytes = 0;
++    static ESIMD_INLINE void init_slm() {}
++    struct raw {
++        grouped_gemm_esimd::simd<uint32_t, MR * 2> q;  // [row][2 dwords]: this step's 32 codes
++        grouped_gemm_esimd::simd<float, MR>        d;
++    };
++    struct sb_t {
++        grouped_gemm_esimd::simd<float, MR> d;
++    };
++
++    static constexpr grouped_gemm_esimd::field D = { 0, 2, 0 }, QS = { 2, QK2_0 / 4, 2 };
++    static bool ok(const int K, const bool aos) { return aos && K % qk == 0; }   // the canonical layout only
++    template <typename Sl> static ESIMD_INLINE void load_sb(sb_t & sb, const Sl & s, const int ib) {
++        using namespace grouped_gemm_esimd;
++        simd<uint16_t, MR> dh = s.u16(D, ib, 0);
++        sb.d = simd<sycl::half, MR>(dh.template bit_cast_view<sycl::half>());
++    }
++    template <typename Sl> static ESIMD_INLINE void load(raw & r, sb_t & sb, const Sl & s, const int kb, const int j) {
++        r.q = s.template rows<2>(QS, kb / 2, 8 * j);
++        r.d = sb.d;
++    }
++    template <int g> static ESIMD_INLINE grouped_gemm_esimd::a_halves decode(raw & r) {
++        using namespace grouped_gemm_esimd;
++        auto                                 qm = r.q.template bit_cast_view<uint32_t, MR, 2>();
++        simd<uint32_t, GROUPED_GEMM_RC * 16> k(0, 1);
++        k = (k & 15) * 2;
++        a_halves v;
++#pragma unroll
++        for (int h = 0; h < 2; ++h) {
++            simd<uint32_t, GROUPED_GEMM_RC>      w  = qm.template select<GROUPED_GEMM_RC, 1, 1, 1>(g * GROUPED_GEMM_RC, h);
++            simd<uint32_t, GROUPED_GEMM_RC * 16> wr = w.template replicate_vs_w_hs<GROUPED_GEMM_RC, 1, 16, 0>(0);
++            simd<int32_t, GROUPED_GEMM_RC * 16>  c  = ((wr >> k) & 3u);
++            simd<float, GROUPED_GEMM_RC * 16>    f  = c - 1;
++            v.template select<GROUPED_GEMM_RC * 16, 1>(h * GROUPED_GEMM_RC * 16) =
++                scale_half(f, r.d.template select<GROUPED_GEMM_RC, 1>(g * GROUPED_GEMM_RC));
++        }
++        return v;
++    }
++};
++
+ // T is the dpas operand type, sycl::half or bfloat16: the type B is packed in. A is decoded in half
+ // either way and converted for bf16 (see the double rounding note at the conversion). AOS: the weight
+ // is in the canonical block layout rather than the reorder (SoA) one. A: the grouped_gemm_arch built for.
+@@ -1158,3 +1205,4 @@ GROUPED_GEMM_ESIMD_INSTANCE(block_q2_K)
+ GROUPED_GEMM_ESIMD_INSTANCE(block_q6_K)
+ GROUPED_GEMM_ESIMD_INSTANCE(block_q5_K)
+ GROUPED_GEMM_ESIMD_INSTANCE(block_q4_K)
++GROUPED_GEMM_ESIMD_INSTANCE(block_q2_0)   // patch 47
+diff --git a/ggml/src/ggml-sycl/fused-gemm-esimd.hpp b/ggml/src/ggml-sycl/fused-gemm-esimd.hpp
+index 029d19480..5a0fde48d 100644
+--- a/ggml/src/ggml-sycl/fused-gemm-esimd.hpp
++++ b/ggml/src/ggml-sycl/fused-gemm-esimd.hpp
+@@ -19,7 +19,8 @@ constexpr bool ggml_sycl_grouped_gemm_esimd_has = std::is_same_v<block_q_t, bloc
+                                                   std::is_same_v<block_q_t, block_q3_K> ||
+                                                   std::is_same_v<block_q_t, block_q4_K> ||
+                                                   std::is_same_v<block_q_t, block_q5_K> ||
+-                                                  std::is_same_v<block_q_t, block_q6_K>;
++                                                  std::is_same_v<block_q_t, block_q6_K> ||
++                                                  std::is_same_v<block_q_t, block_q2_0>;   // patch 47
+ 
+ template <typename block_q_t, typename T, int NW>
+ bool ggml_sycl_grouped_gemm_esimd(const char * src0_dd, size_t expert_stride, const ggml_sycl_grouped_gemm_tile * tiles,

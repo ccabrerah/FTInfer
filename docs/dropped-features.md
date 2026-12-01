@@ -55,6 +55,10 @@ behaviour becomes the engine default without a switch (listed at the end, "Custo
 
 ### `FTI_STALE_TOKENS` -- the VRAM tier's staleness window
 
+**Revived 2026-12-01 as the constant (256 tokens, no switch):** with the split decode MoE the experts left in RAM run
+behind the GPU's MoE, so fewer promotions now pay (Swift IQ3_XXS: decode 30.1 -> 29.4 ms/token). The entry below is the
+October result, before the split.
+
 - **What it did:** made the engine's fixed rule "a VRAM resident unused for 24 tokens is replaceable whatever its use
   count" (`STALE_FETCHES = 48 * 24`, upstream's constant) tunable.
 - **Data:** 256 tokens instead of 24: promotions -18% (natural text, 35.7k -> 29.3k per 2,500 tokens), -21% (free
@@ -192,6 +196,34 @@ behaviour becomes the engine default without a switch (listed at the end, "Custo
 - **Why it failed:** with exclusive tiers the decode churn was already small, and the page cache holds what the tiers
   evict, so a wrongly evicted resident costs a page-cache copy, not an NVMe read.
 - **Revive from:** commit 2cd24c6 (both switches; `choose_victim(lp, claim=false)` stays in the tree for `promote()`).
+
+### `FTI_HC_Q8` -- the BF16 hyper-connection projections as Q8_0 (2026-12-01, never merged)
+
+- **What it did:** at load, the BF16 `hc_{attn,ffn}_{up,down}` and `output_hc_{up,down}` tensors of the Swift IQ3_XXS
+  GGUF (1.27 GB, a third of the dense bytes read per token) were declared Q8_0 and converted (BF16 -> F32 -> ggml's
+  reference Q8_0 quantizer) in `weights::commit` (the reference engine does the same, where its BF16 GEMV was
+  2.75x slower than its Q8_0 one). The `FTI_DOWN_FOLD` scale was tried both as a block-scale rescale (refused: some
+  scales would leave the normal F16 range) and as a scale of the values before quantizing.
+- **Data** (replay of 384 positions, warm start off; speculation-off benchmark): layer graphs 430 / 586 us (BF16)
+  against 437 / 581 us (Q8_0, down fold refused, an extra scale kernel) and 478 / 621 us (Q8_0, fold before
+  quantizing: that graph shape misses a fused path); replay NLL 0.1490 -> 0.1501 / 0.1546; short-prompt layer graphs
+  13.2 -> 16.1 s per benchmark (the batched Q8_0 matmul is slower than BF16 there); 0.59 GB of VRAM freed.
+- **Why it failed:** our BF16 matvec already streams these tensors at ~550 GB/s, so halving the bytes saved nothing
+  measurable, and the batched path got slower. The VRAM it freed is better found by fitting the expert tier
+  (bisection, 13,649 -> 13,835 blocks at `--vram 24` with BF16 projections).
+- **To write it again:** a type override in `weights::declare` for those names (ne0 % 32 == 0), the conversion in
+  `commit`, and `fold_set` taught Q8_0 (or the fold applied before quantizing).
+
+### Split decode MoE: the shared expert in A2 (2026-12-01, never merged)
+
+- **What it did:** with the split decode MoE (kept: the VRAM experts in a second graph, A2, behind the layer graph
+  A1 and its routing event), the layer's shared expert (it reads only the FFN input) moved from A1 into A2, so the
+  host's per-layer work (fetch, CPU experts, promotion uploads) could hide behind a longer A2.
+- **Data** (Swift IQ3_XXS, speculation off): exact (replay logits hash unchanged). Measured together with the deferred
+  promotion settle (kept) and alone in interleaved replays, where alone it came out below the plain split; the replay
+  spread (15-19 tok/s for one configuration) was larger than any effect.
+- **Why it failed:** no measurable gain. The host work it was meant to cover is mostly the I/O wait on misses, longer
+  than A2 with or without the ~30 us of the shared expert.
 
 ## ggml-sycl patches and backend switches
 

@@ -395,3 +395,26 @@ Standing (same day, same benchmark): this engine 652.8 s, decode median 30.9 tok
 on the same GGUF 431.8 s, 44.1 tok/s. Per decode token: layer graphs ~24.7 ms (reference engine: the whole token ~22.7 ms),
 expert I/O ~3, promotion settle ~2 (PCIe upload time), host ~1.3, head ~1.1, CPU experts ~1. Short prompts ~1.2 s each
 (expert reads 0.37, uploads of non-VRAM experts 0.33, MoE graphs 0.33): the uploads are PCIe-bound.
+
+### Decode round against the reference engine's own timings (2026-12-01)
+
+The reference engine's switches for a per-window decode breakdown and per-stage GPU clocks gave its token as ~18.9 ms of
+GPU work (MoE on resident experts 4.2, hyper-connection reads + router 3.1, the DeltaNet projections ~5.1), ~3.2 ms of the
+GPU waiting on CPU-computed misses (9.5 of 10 experts per layer VRAM-served, ~24 experts per token on the CPU), head 1.1.
+Ours had the same order of dense matvec time but ~8 ms per token of GPU idle while the host handled the routing, the
+misses and the promotions after each layer graph. Bench wall moves +-10% with the length of the answers (identical
+engines: 607 vs 698 s), so the rows below compare decode ms/token from the request profile, not wall.
+
+| Change | Measured | Status |
+|---|---|---|
+| Warm start ranks by lifetime use counts (warm file v2) | the decayed counts had left half the experts at 0: tiers started at 10,448 / 236 of 13,649 / 5,979 slots, now full; first-20-request prefill unchanged (those prompts are disk-read-bound) | adopted |
+| Late fold: empty rows as expert id -1, patch 44 (the fork's MoE kernels skip a -1 slot) | layer graphs 24.6 -> 23.4 ms/token; logits hash unchanged | adopted |
+| VRAM tier fitted by bisection (was 4% steps) | 13,649 -> 13,835 blocks at `--vram 24` | adopted |
+| Decode MoE split: VRAM experts in a second graph, routing read through an event (`FTI_SPLIT_MOE=0` off) | decode 32.9 -> 30.5 ms/token; a repeated 512-token request 36.2 -> 40.1 tok/s (predictor off); hash unchanged | adopted |
+| Next-layer predictor off by default (`--spec-depth N` re-enables) | decode +3-5%; the decode I/O wait unchanged without its reads | adopted |
+| Staleness window 256 decode tokens (was 24) | promotions -28%, settle 3.7 -> 2.5 ms/token, CPU experts 0.8 -> 1.6, decode 30.1 -> 29.4 ms/token | adopted |
+| `--ram 13` (was 11) on this box | decode 30.0 -> 29.5 ms/token, decode disk reads 73 -> 47 GB, prompt-batch reads 99.5 -> 65 GB | deployment value |
+| BF16 hyper-connection projections as Q8_0 (as the reference engine does) | decode graphs unchanged, short prompts +2.9 s, NLL +0.7% | rejected (`dropped-features.md`) |
+| Promotion settle after the next layer's routing event (no device sync after A2) | settle 2.4 -> 0.2 ms/token, layers +1.9; decode A-B-B-A (off / on / on / off) 29.7 / 29.0 / 29.2 / 29.2 ms/token, and lower in all four earlier bench pairs | adopted |
+| Shared expert in A2 | no gain in replays | rejected (`dropped-features.md`) |
+| Global (layer, expert) ranking for the tiers instead of per-layer | offline: 90.2% vs 89.7% of routed uses in VRAM | not built |

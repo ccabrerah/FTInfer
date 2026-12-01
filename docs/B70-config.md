@@ -23,7 +23,8 @@ The flag set is in the README's run configuration. Why these values:
   Measured at the limit -- an image plus a 126K-token document at `--ctx 131072`, then the 89K needle -- with no
   GPU memory evicted to system memory and ~0.7 GB still free at the lowest point (1.6 GB at `--vram 24`), on a host
   where nothing else uses the card. On a desktop sharing the card, or with a bigger head, use 24.
-  `--ram 8` plus the 3 GB prefix cache plus ~4 GB for the system is what a 31 GB machine can give.
+  `--ram 13` (8 until 2026-12-01): on the Swift IQ3_XXS model decode 30.0 -> 29.5 ms/token from 11 GB and 28.7 at 15,
+  decode disk reads -35%; the lowest free memory over the speculation-off benchmark (prefix cache 5 GB) was 7.7 GB at 13.
 - `--reserve 2048` is not memory held back: the engine only checks, while it sizes the expert tier, that tier plus
   reserve could be allocated, and shrinks the tier until it can. With `--vram` capping the tier first it changes
   nothing (2048, 1536 and 1024 give a byte-identical tier); the headroom that matters is what `--vram` leaves, above.

@@ -58,5 +58,5 @@ if [ -n "${FTI_B70_MTP:-}" ]; then
   MTP=(--vram 24 --mtp "$FTI_B70_MTP" --mtp-drafts 1)
 fi
 exec "$HERE/build/fti-server" "$HEAD" \
-    --ctx 131072 --kv q8_0 --vram 25 --ram 8 --batch 16384 --prefill-chunk 6144 --reserve 2048 --prefix-cache 3 \
+    --ctx 131072 --kv q8_0 --vram 25 --ram 13 --batch 16384 --prefill-chunk 6144 --reserve 2048 --prefix-cache 3 \
     "${MTP[@]}" "$@"

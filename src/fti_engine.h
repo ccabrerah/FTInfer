@@ -446,6 +446,14 @@ private:
         ggml_gallocr_t ga  = nullptr;
     };
     std::vector<layer_graph> gA_;
+    // FTI_SPLIT_MOE (on; =0 off): a decode layer's VRAM-resident routed experts in a second graph (A2) after the layer graph
+    // (A1), which ends with the routing readback: the host reads the routing through an event and does the layer's
+    // fetch, CPU experts and promotion uploads while A2 runs, instead of after the whole layer. Cached per T and layer.
+    std::vector<std::vector<layer_graph>> gA2_;   // [T][layer]
+    bool                     split_moe_ = false;
+    ggml_backend_event_t     a2_ev_ = nullptr;
+    ggml_tensor *            t_a2slot_ = nullptr;   // [U, MAXT] I32: VRAM slot per selected expert (A1 -> A2)
+    ggml_tensor *            t_a2w_    = nullptr;   // [1, U, MAXT] F32: its weight, 0 when not VRAM-resident
     std::vector<int64_t>     gA_bucket_;   // attention layers: the block bucket the graph was built for
     // Per-T cache of the decode layer graphs (an MTP step's T changes from step to step: 1 + accepted/gated
     // drafts). A graph built for another T is parked here, under its T, instead of freed, and restored when
@@ -642,6 +650,7 @@ private:
     std::vector<float>   scores_next_;
     std::vector<uint8_t> gA_pack_;            // per layer: the cached graph writes the pack
     ggml_tensor *        p_pc_ = nullptr;     // pinned staging for the CPU partial's async upload
+    ggml_tensor *        p_pack_ = nullptr;   // pinned landing for the readback pack (FTI_SPLIT_MOE)
     ggml_tensor *        t_hcmean_ = nullptr; // F32 [hc]: 1/hc each, for the fused stream mean (GPU graphs)
     // MTP draft head (experiment).
     model_index   mi_mtp_;

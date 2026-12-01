@@ -33,6 +33,12 @@ engine::~engine() {
         if (lg.ga)  ggml_gallocr_free(lg.ga);
         if (lg.ctx) ggml_free(lg.ctx);
     }
+    for (auto & per_t : gA2_)
+        for (auto & lg : per_t) {
+            if (lg.ga)  ggml_gallocr_free(lg.ga);
+            if (lg.ctx) ggml_free(lg.ctx);
+        }
+    if (a2_ev_) ggml_backend_event_free(a2_ev_);
     free_graph_stash();
     for (auto & mg : gM_) {
         if (mg.ga)  ggml_gallocr_free(mg.ga);
@@ -233,6 +239,8 @@ bool engine::init(const model_index * hot, const model_index * cold,
     t_ple_    = ggml_new_tensor_2d(wctx_, GGML_TYPE_F32, n_embd, Bd);
     t_inject_ = ggml_new_tensor_2d(wctx_, GGML_TYPE_F32, hc, Bd);
     t_sel_    = ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, U, Bd);
+    t_a2slot_ = ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, U, 1 + MTP_MAX_DRAFTS);
+    t_a2w_    = ggml_new_tensor_3d(wctx_, GGML_TYPE_F32, 1, U, 1 + MTP_MAX_DRAFTS);
     t_selnext_= ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, FTI_SPEC_MAX, Bd);
     t_selnext2_= ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, FTI_SPEC_MAX, Bd);
     t_specscore_= ggml_new_tensor_2d(wctx_, GGML_TYPE_F32, FTI_SPEC_MAX, Bd);
@@ -402,13 +410,22 @@ bool engine::init(const model_index * hot, const model_index * cold,
             p_vslot_ = ggml_new_tensor_1d(pctx_, GGML_TYPE_I32, hp_.n_expert);
             p_vmask_ = ggml_new_tensor_1d(pctx_, GGML_TYPE_F32, hp_.n_expert);
             p_pc_    = ggml_new_tensor_1d(pctx_, GGML_TYPE_F32, 2 * n_embd);
+            p_pack_  = pack_n_ > 0 ? ggml_new_tensor_1d(pctx_, GGML_TYPE_F32, pack_n_) : nullptr;
             pbuf_    = ggml_backend_alloc_ctx_tensors_from_buft(pctx_, hb);
             if (!pbuf_ || ggml_backend_buffer_get_type(pbuf_) != hb) {
                 if (pbuf_) ggml_backend_buffer_free(pbuf_);
                 ggml_free(pctx_); pbuf_ = nullptr; pctx_ = nullptr; p_gids_ = nullptr; p_gw_ = nullptr;
-                p_vslot_ = nullptr; p_vmask_ = nullptr; p_pc_ = nullptr;
+                p_vslot_ = nullptr; p_vmask_ = nullptr; p_pc_ = nullptr; p_pack_ = nullptr;
             }
         }
+    }
+    // The decode layer's VRAM MoE in its own graph after the layer graph, the routing read through an event (see
+    // launch_a2_and_wait in eval_batch). On by default; FTI_SPLIT_MOE=0 runs both in one graph as before.
+    const char * split_env = getenv("FTI_SPLIT_MOE");
+    if ((!split_env || atoi(split_env) != 0) && p_pack_ && t_pack_) {
+        if (ggml_backend_dev_t dev = ggml_backend_get_device(w_.backend())) a2_ev_ = ggml_backend_event_new(dev);
+        split_moe_ = a2_ev_ != nullptr;
+        if (!split_moe_) fprintf(stderr, "[fti] decode MoE split off: the backend has no events\n");
     }
 
     // ---- decode-time sparse attention state --------------------------------
@@ -653,6 +670,7 @@ bool engine::init(const model_index * hot, const model_index * cold,
         pf_.set_vram_source([this](uint32_t layer, std::vector<vram_slice> & out) { ec_.vram_resident_parts(layer, out); });
 
     gA_.assign(hp_.n_layer, layer_graph{});
+    gA2_.assign(2 + MTP_MAX_DRAFTS, std::vector<layer_graph>(hp_.n_layer));
     gA_bucket_.assign(hp_.n_layer, -1);
     if (getenv("FTI_GRAPH_STASH")) gA_stash_.assign(2 + MTP_MAX_DRAFTS, std::vector<stashed_graph>(hp_.n_layer));
     gA_stash_budget_ = (size_t) (getenv("FTI_GRAPH_STASH_MB") ? atol(getenv("FTI_GRAPH_STASH_MB")) : 256) << 20;
@@ -1610,6 +1628,7 @@ void engine::sync_tier_epoch() {
     // The dynamic tier moved: every replayed graph that folds an expert
     // matmul over it holds stale pointers. Rebuild them all next token.
     for (auto & lg : gA_) { if (lg.ga) ggml_gallocr_free(lg.ga); if (lg.ctx) ggml_free(lg.ctx); lg = layer_graph{}; }
+    for (auto & per_t : gA2_) for (auto & lg : per_t) { if (lg.ga) ggml_gallocr_free(lg.ga); if (lg.ctx) ggml_free(lg.ctx); lg = layer_graph{}; }
     free_graph_stash();   // parked graphs hold the same stale pointers
     for (auto & mg : gM_) { if (mg.ga) ggml_gallocr_free(mg.ga); if (mg.ctx) ggml_free(mg.ctx); mg = moe_graph{}; }
     std::fill(gA_bucket_.begin(), gA_bucket_.end(), -1);
@@ -2312,6 +2331,37 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         // t_specscore_ after the layer graph, only the host does. FTI_PACK_MULTI=1 turns this on (default: T == 1).
         static const bool pack_multi = getenv("FTI_PACK_MULTI") != nullptr;
         const bool pack_ok = t_pack_ && decode && (pack_multi ? T <= 1 + MTP_MAX_DRAFTS : T == 1) && moe_in_graph(il) && !legacy_moe && !check_moe;
+        // FTI_SPLIT_MOE: after A1 (the layer graph without its VRAM MoE) is queued, the pack goes to pinned memory, an
+        // event marks it, A2 (the VRAM MoE, from the slots and weights A1 wrote) is queued behind it, and the host waits
+        // for the event only: the routing is read while A2 runs. Everything the host queues afterwards (promotion copies,
+        // the late fold's ids, the CPU partial) lands behind A2 on the in-order queue.
+        auto launch_a2_and_wait = [&]() -> bool {
+            const size_t pn = (size_t) T * (n_embd + 2 * U + 2 * FTI_SPEC_MAX);
+            ggml_backend_tensor_get_async(w_.backend(), t_pack_, p_pack_->data, 0, pn * sizeof(float));
+            ggml_backend_event_record(a2_ev_, w_.backend());
+            if (T < 1 || (size_t) T >= gA2_.size()) { err = "A2: step of " + std::to_string(T) + " positions"; return false; }
+            layer_graph & lg = gA2_[T][il];
+            if (!lg.gf) {
+                ggml_init_params ip2{}; ip2.mem_size = ggml_tensor_overhead() * 96 + ggml_graph_overhead_custom(96, false); ip2.no_alloc = true;
+                lg.ctx = ggml_init(ip2);
+                lg.gf  = ggml_new_graph_custom(lg.ctx, 96, false);
+                ggml_tensor * slot = ggml_view_2d(lg.ctx, t_a2slot_, U, T, t_a2slot_->nb[1], 0);
+                ggml_tensor * w    = ggml_view_3d(lg.ctx, t_a2w_, 1, U, T, t_a2w_->nb[1], t_a2w_->nb[2], 0);
+                ggml_tensor * pg   = moe_id_graph(lg.ctx, ec_.gpu_tier(il), slot, w, v2(lg.ctx, t_cur_), n_embd, hp_.n_ff_exp, (int) U, T, /*fused_sum=*/true);
+                ggml_build_forward_expand(lg.gf, place(pg, t_pg_, 0) ? pg : ggml_cpy(lg.ctx, pg, v2(lg.ctx, t_pg_)));
+                lg.ga = ggml_gallocr_new(w_.buft());
+                if (!lg.ga || !ggml_gallocr_alloc_graph(lg.ga, lg.gf)) {   // nothing half-built stays cached
+                    if (lg.ga) ggml_gallocr_free(lg.ga);
+                    ggml_free(lg.ctx);
+                    lg = layer_graph{};
+                    err = "A2 alloc failed"; return false;
+                }
+                lg.allocated = true;
+            }
+            if (ggml_backend_graph_compute_async(w_.backend(), lg.gf) != GGML_STATUS_SUCCESS) { err = "A2 compute failed"; return false; }
+            ggml_backend_event_synchronize(a2_ev_);
+            return true;
+        };
         // A graph that speculatively runs an attention successor's block is shaped by the bucket too.
         const bool spec_attn_next = cfg_.spec_block && decode && use_qd && il + 1 < hp_.n_layer
                                     && hp_.is_attn_layer(il + 1) && spec_block_mask_[il + 1];
@@ -2375,7 +2425,8 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 err = "replay compute failed"; return false;
             }
             const auto ta2 = std::chrono::steady_clock::now();
-            ggml_backend_synchronize(w_.backend());
+            if (split_moe_ && gA_pack_[il]) { if (!launch_a2_and_wait()) return false; }
+            else ggml_backend_synchronize(w_.backend());
             const auto ta3 = std::chrono::steady_clock::now();
             t_replay_alloc  += std::chrono::duration<double>(ta1 - ta0).count();
             t_replay_launch += std::chrono::duration<double>(ta2 - ta1).count();
@@ -2461,9 +2512,14 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 ggml_tensor * slot = ggml_reshape_2d(c, ggml_get_rows(c, t_vslot_[il], sl1), U, T);      // [U, T]
                 ggml_tensor * mask = ggml_reshape_3d(c, ggml_get_rows(c, t_vmask_[il], sl1), 1, U, T);   // [1, U, T]
                 ggml_tensor * w    = ggml_mul(c, ggml_reshape_3d(c, wtc, 1, U, T), mask);
-                pg_here = moe_id_graph(c, ec_.gpu_tier(il), slot, w, cur2, n_embd, hp_.n_ff_exp, (int) U, T, /*fused_sum=*/true);
-                if (place(pg_here, t_pg_, 0)) ggml_build_forward_expand(g, pg_here);
-                else ggml_build_forward_expand(g, ggml_cpy(c, pg_here, v2(c, t_pg_)));
+                if (split_moe_ && pack_ok) {   // the MoE itself runs in A2 (launch_a2_and_wait)
+                    ggml_build_forward_expand(g, ggml_cpy(c, slot, ggml_view_2d(c, t_a2slot_, U, T, t_a2slot_->nb[1], 0)));
+                    ggml_build_forward_expand(g, ggml_cpy(c, w, ggml_view_3d(c, t_a2w_, 1, U, T, t_a2w_->nb[1], t_a2w_->nb[2], 0)));
+                } else {
+                    pg_here = moe_id_graph(c, ec_.gpu_tier(il), slot, w, cur2, n_embd, hp_.n_ff_exp, (int) U, T, /*fused_sum=*/true);
+                    if (place(pg_here, t_pg_, 0)) ggml_build_forward_expand(g, pg_here);
+                    else ggml_build_forward_expand(g, ggml_cpy(c, pg_here, v2(c, t_pg_)));
+                }
             }
 
             // Speculate the next layer's routing from `r`, which is this layer's
@@ -2636,6 +2692,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 }
                 ggml_free(c);
             }
+            if (split_moe_ && pack_ok && !launch_a2_and_wait()) return false;
             const double dtA = std::chrono::duration<double>(std::chrono::steady_clock::now() - ta0).count();
             t_layerA += dtA;
             if (decode) {
@@ -2650,7 +2707,8 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         const bool packed = decode && ran_packed;
         if (packed) {
             const size_t pn = (size_t) T * (n_embd + 2 * U + 2 * FTI_SPEC_MAX);
-            ggml_backend_tensor_get(t_pack_, pack_host_.data(), 0, pn * sizeof(float));
+            if (split_moe_) memcpy(pack_host_.data(), p_pack_->data, pn * sizeof(float));   // landed before A2 (launch_a2_and_wait)
+            else ggml_backend_tensor_get(t_pack_, pack_host_.data(), 0, pn * sizeof(float));
             const float * pk = pack_host_.data();
             ggml_backend_tensor_set(h_cur_, pk, 0, (size_t) T * n_embd * sizeof(float));   // host tensor: a memcpy
             const float * pw = pk + T * n_embd, * ps = pw + U * T, * pp = ps + U * T, * pc = pp + FTI_SPEC_MAX * T;

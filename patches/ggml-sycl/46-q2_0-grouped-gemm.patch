@@ -1,0 +1,81 @@
+patch 46: the fork's Q2_0 in the fused dequant-GEMM (the grouped MUL_MAT_ID of long prompts, and the plain fused GEMM):
+an A stage that decodes one 32-value half of a 64-value block as dequantize_row_q2_0 does, the block traits, the format
+visitor and the type gates (K % 64), and its own GGML_SYCL_XMX_GATHER_TYPES bit (1 << 15). Before it, a prompt's Q2_0
+expert projections fell to the per-expert GEMM loop.
+
+diff --git a/ggml/src/ggml-sycl/common.hpp b/ggml/src/ggml-sycl/common.hpp
+index f9b7a2821..4565082b5 100644
+--- a/ggml/src/ggml-sycl/common.hpp
++++ b/ggml/src/ggml-sycl/common.hpp
+@@ -98,6 +98,7 @@ enum ggml_sycl_xmx_gather_type {
+     GGML_SYCL_XMX_GATHER_Q6_K     = 1 << 12,
+     GGML_SYCL_XMX_GATHER_Q2_K     = 1 << 13,
+     GGML_SYCL_XMX_GATHER_Q3_K     = 1 << 14,
++    GGML_SYCL_XMX_GATHER_Q2_0     = 1 << 15,   // patch 46
+ };
+ static constexpr int GGML_SYCL_XMX_GATHER_TYPES_DEFAULT = ~0;
+ extern int g_ggml_sycl_xmx_gather_types;
+diff --git a/ggml/src/ggml-sycl/fused-gemm.cpp b/ggml/src/ggml-sycl/fused-gemm.cpp
+index 89096d561..d5b3547e0 100644
+--- a/ggml/src/ggml-sycl/fused-gemm.cpp
++++ b/ggml/src/ggml-sycl/fused-gemm.cpp
+@@ -356,6 +356,21 @@ static __dpct_inline__ void fg_stage_a(const block_iq4_nl * __restrict__ xrow, c
+     }
+ }
+ 
++// q2_0 (patch 46): 64 values a block, value j in bits 2*(j % 4) of byte j / 4, (q - 1) * d; k step kb is half kb % 2 of
++// block kb / 2, bytes 8 * half .. 8 * half + 7. The same values as dequantize_row_q2_0.
++template <typename E>
++static __dpct_inline__ void fg_stage_a(const block_q2_0 * __restrict__ xrow, const int kb, typename E::pair * a) {
++    const block_q2_0 * blk = xrow + kb / 2;
++    const int          h   = kb % 2;
++    const float        d   = (float) blk->d;
++#pragma unroll
++    for (int b = 0; b < 8; ++b) {
++        const int q = blk->qs[8 * h + b];
++        a[2 * b]     = E::make(d * (float) ((q & 3) - 1),        d * (float) (((q >> 2) & 3) - 1));
++        a[2 * b + 1] = E::make(d * (float) (((q >> 4) & 3) - 1), d * (float) (((q >> 6) & 3) - 1));
++    }
++}
++
+ // iq3_s: k step kb is sub-block kb % 8 of superblock kb / 8. The superblock is 110 bytes, so read
+ // only the fields of that sub-block instead of copying the block. Same decode as
+ // dequantize_block_iq3_s: grid entries are taken as dwords and the sign bit is a plain shift.
+@@ -399,6 +414,7 @@ template <> struct fg_block_traits<block_iq2_s>   { static constexpr int qk = QK
+ template <> struct fg_block_traits<block_iq1_s>   { static constexpr int qk = QK_K; };
+ template <> struct fg_block_traits<block_iq1_m>   { static constexpr int qk = QK_K; };
+ template <> struct fg_block_traits<block_q8_0>    { static constexpr int qk = QK8_0; };
++template <> struct fg_block_traits<block_q2_0>    { static constexpr int qk = QK2_0; };   // patch 46
+ template <> struct fg_block_traits<block_q2_K>    { static constexpr int qk = QK_K; };
+ template <> struct fg_block_traits<block_q3_K>    { static constexpr int qk = QK_K; };
+ template <> struct fg_block_traits<block_q4_K>    { static constexpr int qk = QK_K; };
+@@ -1095,6 +1111,7 @@ template <typename F> static bool fg_visit_type(ggml_type type, bool reordered,
+         case GGML_TYPE_IQ1_S:   return fg_visit_layout<block_iq1_s>(reordered, f);
+         case GGML_TYPE_IQ1_M:   return fg_visit_layout<block_iq1_m>(reordered, f);
+         case GGML_TYPE_Q8_0:    return fg_visit_layout<block_q8_0>(reordered, f);
++        case GGML_TYPE_Q2_0:    return fg_visit_layout<block_q2_0>(reordered, f);   // patch 46
+         case GGML_TYPE_Q2_K:    return fg_visit_layout<block_q2_K>(reordered, f);
+         case GGML_TYPE_Q3_K:    return fg_visit_layout<block_q3_K>(reordered, f);
+         case GGML_TYPE_Q4_K:    return fg_visit_layout<block_q4_K>(reordered, f);
+diff --git a/ggml/src/ggml-sycl/fused-gemm.hpp b/ggml/src/ggml-sycl/fused-gemm.hpp
+index e65e98fc8..2aa03bbf3 100644
+--- a/ggml/src/ggml-sycl/fused-gemm.hpp
++++ b/ggml/src/ggml-sycl/fused-gemm.hpp
+@@ -53,6 +53,9 @@ constexpr bool ggml_sycl_fused_dequant_gemm_type_ok(ggml_type src0_type, int64_t
+     if (src0_type == GGML_TYPE_IQ4_NL || src0_type == GGML_TYPE_Q8_0) {
+         return K % 32 == 0;
+     }
++    if (src0_type == GGML_TYPE_Q2_0) {   // patch 46: 64 values a block, two k steps
++        return K % 64 == 0;
++    }
+     const bool superblock =
+            src0_type == GGML_TYPE_Q2_K ||
+            src0_type == GGML_TYPE_Q3_K ||
+@@ -103,6 +106,7 @@ inline bool ggml_sycl_xmx_gather_type_enabled(ggml_type src0_type) {
+         case GGML_TYPE_Q4_K:    return (g_ggml_sycl_xmx_gather_types & GGML_SYCL_XMX_GATHER_Q4_K    ) != 0;
+         case GGML_TYPE_Q5_K:    return (g_ggml_sycl_xmx_gather_types & GGML_SYCL_XMX_GATHER_Q5_K    ) != 0;
+         case GGML_TYPE_Q6_K:    return (g_ggml_sycl_xmx_gather_types & GGML_SYCL_XMX_GATHER_Q6_K    ) != 0;
++        case GGML_TYPE_Q2_0:    return (g_ggml_sycl_xmx_gather_types & GGML_SYCL_XMX_GATHER_Q2_0    ) != 0;   // patch 46
+         default:          return false;
+     }
+ }

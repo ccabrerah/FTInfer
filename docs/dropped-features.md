@@ -404,6 +404,16 @@ day (below).
   prefill's lent VRAM, not enough to pay for that.
 - **Status:** value 2 is kept in the engine for measurement only; prompts keep patch 16.
 
+### Patch 45 -- the native OUT_PROD kernel over a 3-D range (2026-12-01, never merged)
+
+- **What it did:** the hyper-connection combine's OUT_PROD ([2560, 4, T] from [2560, 1, T] and [4, 1, T]) runs patch
+  03's native kernel, one work-item per output element that takes its flat index apart with three 64-bit divisions.
+  The patch launched it over a 3-D range (i0 fastest, i1, i2 x i3) with one 32-bit division per item, the same sum
+  per element.
+- **Data:** exact (decode logits hash unchanged). Per-node prompt-chunk profile (6,144 tokens): OUT_PROD 9.1 -> 4.9 ms a
+  layer; but the chunk's dense graph and a 12,288-token prefill did not move (dense graphs 10.7-11.1 s against
+  10.7-10.9 s): the prefix-truncated profile charged it time the full graph overlaps.
+
 ## Notes for anyone measuring here again
 
 - **Replay NLL is not a placement-independent number.** Expert placement differs between runs (it depends on

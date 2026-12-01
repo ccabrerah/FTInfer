@@ -366,3 +366,32 @@ selection, with k / v at Q5_K).
 | ... + the same dense cut, LM head kept at Q6_K | +0.9% (SE 0.36), worse on 6 of 8 | +14% / +25% | rejected: quality |
 
 The dense cut does not grow the VRAM expert tier (`--vram` sizes the tier); its gain is the dense matvecs' time.
+
+## i-quant model, llama.cpp 81a22ce port (2026-11-30 / 12-01)
+
+A 76 GB qwen4exp GGUF with IQ2_XXS/XS/S + IQ3_XXS/S expert gate/up, Q2_0 + IQ4_NL expert down and IQ4_XS/BF16/F32 dense
+(a GSQ-RCO IQ3_XXS fine-tune), speculation off, a 119-request benchmark (agent tool loops, 90 short knowledge questions,
+summaries and a 48K-token document), every answer and vision check passing throughout. Engine time from `FTI_REQ_PROFILE`.
+
+| Change | Measured | Status |
+|---|---|---|
+| Port to llama.cpp 81a22ce: SOA experts in `mul_mat_vec_q_id_supports_type` (09/17/31) | upstream's new type gate sent every SOA MoE matmul to the per-expert host-wait fallback: decode layer graphs 39.1 -> 23.8 ms/token | adopted (fix) |
+| Expert reads through the page cache (`FTI_DIRECT_IO=1` restores O_DIRECT) | device reads 740 -> 488 GB, benchmark 948 -> 796 s | adopted |
+| The launcher sets `FTI_RAM_EXCLUSIVE` (it was a deployment export) | inclusive tiers had mirrored VRAM in RAM: 796 -> 683 s, decode I/O 9.8 -> 3.1 ms/token, device reads 488 -> 200 GB | adopted |
+| `choose_victim(lp, claim)`: an admission check looks without claiming | a kept victim lost its device-layout flag (NaN logits or a double conversion on promotion); found through `FTI_ADMIT`; replay hash unchanged | adopted (fix) |
+| Patch 43, fused i-quant MoE gate + up + SwiGLU (`GGML_SYCL_MOE_IQ_GLU=1`) | bit-identical (decode logits hash); layer graphs recurrent 459 -> 432 us, attention 617 -> 590 us | adopted |
+| `KMP_BLOCKTIME=1` (was 0) | a lone CPU expert 345 -> 220 us; decode CPU experts 1.9 -> 1.0 ms/token; 10 ms slowed the layer graphs 11% | adopted |
+| `FTI_CB_TIER1=1`: a short prompt's VRAM experts in one graph per layer | short-prompt prefill 155.5 -> 142.5 s, MoE graphs 55.6 -> 39.7 s | kept, opt-in |
+| `FTI_PF_ADMIT=1`: prefetch admission by decayed use count | RAM evictions halved, no net gain | kept, opt-in (drop candidate) |
+| `FTI_EVICT=lfu` | 706 s against lru's 683 | rejected |
+| Page-cache drop of tier-admitted experts (`posix_fadvise DONTNEED`) | 230 vs 200 GB read: the cache emptied on long decodes | rejected |
+| Smaller pinned RAM tier for a bigger page cache (`--ram 6`, `3`) | 719 s / 850 s against 683: the recency-filled tier spreads misses over the whole expert set | rejected |
+| TinyLFU admission with per-layer scratch slots (`FTI_ADMIT`) | 724 / 704 s against 683: exclusive tiers had already removed most decode churn | rejected |
+| SYCL graph replay of the decode layer graphs (patch 42) | bit-identical, host submission 326 -> 16 us per graph, no gain (GPU-bound) | shelved (`dropped-features.md`) |
+| Expert reads overlapped with the VRAM term (short prompts) | 142.8 vs 138.7 s | rejected |
+| Promotions per layer 1 / 3 (default 2), `--vram 25`, `--ram 13` | within 1% (the VRAM tier stays at 22.9 GB with `--vram 25`) | rejected |
+
+Standing (same day, same benchmark): this engine 652.8 s, decode median 30.9 tok/s; a reference engine with its own kernels
+on the same GGUF 431.8 s, 44.1 tok/s. Per decode token: layer graphs ~24.7 ms (reference engine: the whole token ~22.7 ms),
+expert I/O ~3, promotion settle ~2 (PCIe upload time), host ~1.3, head ~1.1, CPU experts ~1. Short prompts ~1.2 s each
+(expert reads 0.37, uploads of non-VRAM experts 0.33, MoE graphs 0.33): the uploads are PCIe-bound.

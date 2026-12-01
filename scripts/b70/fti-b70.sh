@@ -23,7 +23,7 @@ export GGML_SYCL_FA_ONEDNN=1 GGML_SYCL_ENABLE_MKL_FA=0          # oneDNN flash a
 export FTI_DEV_MASK=1 FTI_QSA_PACK=1 FTI_LOCK_HOST=1          # prefill inputs on the device; locked host memory
 export GGML_SYCL_FUSE_IDX=1                                      # prefill: the sparse-attention indexer's head sum as one kernel (patch 16)
 export GGML_SYCL_FUSE_HC=1 GGML_SYCL_FUSE_HC_DECODE=1            # hyper-connection combine+norm fusion
-export KMP_BLOCKTIME=0 GGML_SYCL_MMVW=1 GGML_SYCL_SMALLK=1 GGML_SYCL_MOE_Q2W=1 FTI_PREDICT_CUR2=1   # decode
+export KMP_BLOCKTIME=${KMP_BLOCKTIME:-1} GGML_SYCL_MMVW=1 GGML_SYCL_SMALLK=1 GGML_SYCL_MOE_Q2W=1 FTI_PREDICT_CUR2=1   # decode
 export FTI_Q2_SOA=1 GGML_SYCL_FUSE_SPARSE_DECODE=1 GGML_SYCL_FUSE_HC_GATE=1                         # decode (patches 09-11)
 export FTI_IQ4_SOA=1                                                                                # iq4_nl experts in VRAM as IQ4_NL_SOA (patch 17)
 export GGML_SYCL_Q8W=1 GGML_SYCL_Q8W_NCOLS=1                                                        # 2-4-column Q8_0 matvecs (the MTP verify step) on patch 18's wide kernel (patch 28); one token stays on llama.cpp's exact ESIMD kernel

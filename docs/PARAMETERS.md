@@ -303,5 +303,5 @@ Off unless set; details per patch in [B70-SYCL.md](B70-SYCL.md).
 | `ONEAPI_DEVICE_SELECTOR=level_zero:0` | set | Use the first Level Zero GPU only. |
 | `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1` | set | Allow device allocations above the default per-allocation limit. |
 | `SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS=1` | set | Immediate command lists (lower launch latency). |
-| `KMP_BLOCKTIME=0` | set | OpenMP threads sleep at once after a parallel region (no spinning next to the GPU work). |
+| `KMP_BLOCKTIME=1` | set (a caller's value wins) | OpenMP threads spin 1 ms after a parallel region before sleeping. With 0 every CPU expert call woke the pool: a lone CPU expert cost 345 us, with 1 ms 220 us (decode CPU experts 1.9 -> 1.0 ms per token on a benchmark); 10 ms slowed the layer graphs 11% (spinning next to the GPU work), 2 ms gained nothing over 1. |
 | `NEOReadDebugKeys=1 EnableSharedSystemUsmSupport=0` | launcher | Shared-system USM off in the compute runtime (measured at no cost). |

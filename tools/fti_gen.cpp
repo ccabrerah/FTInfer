@@ -646,6 +646,11 @@ int main(int argc, char ** argv) {
     if (eng.n_prefill > 0 && (eng.t_pf_graphA > 0 || eng.t_pf_moe > 0))
         printf("prefill split: dense graphs %.2f s | expert reads (blocking) %.2f s | MoE %.2f s | warm-up %.2f s  (of %.2f s)\n",
                eng.t_pf_graphA, eng.t_pf_read, eng.t_pf_moe, eng.t_warm, eng.t_prefill);
+    if (eng.n_prefill > 0 && (eng.t_pf_graphA > 0 || eng.t_pf_moe > 0))
+        printf("prefill other: PLE page hints %.2f s, PLE + token embeddings %.2f s, mask/indexer inputs %.2f s, positions %.2f s, routing readback %.2f s, sync before the sweep %.2f s, "
+               "next-layer prefetch issue %.2f s, zeroing %.2f s, head %.2f s | dense graphs: build %.2f, run %.2f, free %.2f s\n",
+               eng.t_pf_ple_hint, eng.t_pf_embed, eng.t_pf_attn_in, eng.t_pf_pos, eng.t_pf_readback, eng.t_pf_sync, eng.t_pf_prefetch, eng.t_pf_zero, eng.t_pf_head,
+               eng.t_pf_gA_build, eng.t_pf_gA_run, eng.t_pf_gA_free);
     if (s.warm_admitted || s.warm_promoted)
         printf("cache warm-up from prefill: %llu blocks into RAM, %llu on to VRAM, %.2f s\n",
                (unsigned long long) s.warm_admitted, (unsigned long long) s.warm_promoted, eng.t_warm);

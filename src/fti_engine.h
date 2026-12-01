@@ -360,6 +360,8 @@ public:
     double t_pb_layerA = 0, t_pb_io = 0, t_pb_moe_gpu = 0, t_pb_moe_cpu = 0, t_pb_upload = 0, t_pb_mcompute = 0;
     double t_pf_zero = 0, t_pf_readback = 0, t_pf_sync = 0, t_pf_prefetch = 0, t_pf_head = 0;   // previously untimed prefill phases
     double t_pf_attn_in = 0, t_pf_pos = 0;   // mask/indexer build and position upload, per chunk
+    double t_pf_ple_hint = 0;   // of t_pf_embed's prompt: the PLE page hints (ple_willneed)
+    double t_pf_embed = 0;   // PLE rows (the mmapped table) and token embeddings gathered on the host, uploaded, residual set
     double t_qsa_cellblk = 0, t_qsa_blkidx = 0, t_qsa_bias = 0, t_qsa_upload = 0;   // inside t_pf_attn_in
     // graphA decomposition: build/run/free, and run split by layer type.
     // gA_attn + gA_dn == gA_run (disjoint, covering). gA_ple OVERLAPS both.

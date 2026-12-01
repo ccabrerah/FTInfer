@@ -12,6 +12,10 @@
 #include <numeric>
 #include <sstream>
 #include <thread>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace fti {
 
@@ -1661,6 +1665,42 @@ static uint64_t fnv64(const void * p, size_t n, uint64_t h = 1469598103934665603
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
     return h;
 }
+// A long prompt's PLE rows (16 a token, 90 bytes each, scattered over the 28.8 GB table the host gather reads through the
+// file mapping) arrive as one synchronous 4 KB page fault each at the gather's low queue depth: ~37K rows/s, 5.3 s for
+// a 12K-token prompt. Hint every needed page first (posix_fadvise WILLNEED, the kernel reads them ahead at the device's
+// queue depth) from several threads; the gather's faults then find them in the page cache. FTI_PLE_WILLNEED=0 skips it.
+static void ple_willneed(const model_index * mi, const std::vector<int32_t> & rows) {
+#ifndef _WIN32
+    static const bool on = [] { const char * e = getenv("FTI_PLE_WILLNEED"); return !e || atoi(e) != 0; }();
+    if (!on || !mi || rows.size() < 4096) return;
+    constexpr uint64_t PG = 4096;
+    std::vector<std::pair<int, uint64_t>> pages;   // (shard, page offset)
+    pages.reserve(rows.size() * 2);
+    for (int32_t r : rows) {
+        const byte_range br = mi->ple_row_range((uint64_t) r);
+        if (!br.valid()) continue;
+        for (uint64_t p = br.offset / PG * PG; p < br.offset + br.nbytes; p += PG) pages.emplace_back(br.shard, p);
+    }
+    std::sort(pages.begin(), pages.end());
+    pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
+    std::vector<int> fds;
+    for (const auto & path : mi->shard_paths()) fds.push_back(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+    const unsigned nt = 8;
+    std::vector<std::thread> th;
+    for (unsigned t = 0; t < nt; t++)
+        th.emplace_back([&, t] {
+            for (size_t k = t; k < pages.size(); k += nt) {
+                const int fd = pages[k].first >= 0 && (size_t) pages[k].first < fds.size() ? fds[pages[k].first] : -1;
+                if (fd >= 0) (void) posix_fadvise(fd, (off_t) pages[k].second, (off_t) PG, POSIX_FADV_WILLNEED);
+            }
+        });
+    for (auto & x : th) x.join();
+    for (int fd : fds) if (fd >= 0) close(fd);
+#else
+    (void) mi; (void) rows;
+#endif
+}
+
 bool engine::eval_prefill_big(const int32_t * hist, int32_t n_hist, int32_t T, std::string & err) {
     // =1: per-layer hashes; =2: every node of layer 0's first graph-A chunk (each kept as an output so it has its own
     // memory -- which also stops fusions that need the intermediate unread), then exit.
@@ -1702,6 +1742,9 @@ bool engine::eval_prefill_big(const int32_t * hist, int32_t n_hist, int32_t T, s
         }
         ggml_backend_tensor_set(inp_ple_,   rows.data(), 0, rows.size() * 4);
         ggml_backend_tensor_set(h_ple_idx_, rows.data(), 0, rows.size() * 4);
+        const auto tw0 = std::chrono::steady_clock::now();
+        ple_willneed(mi_, rows);
+        t_pf_ple_hint += std::chrono::duration<double>(std::chrono::steady_clock::now() - tw0).count();
     }
     auto new_ctx = [&](ggml_context ** c, ggml_cgraph ** g) {
         ggml_init_params p{};
@@ -1710,6 +1753,7 @@ bool engine::eval_prefill_big(const int32_t * hist, int32_t n_hist, int32_t T, s
         *c = ggml_init(p);
         *g = ggml_new_graph_custom(*c, 16384, false);
     };
+    const auto tple0 = std::chrono::steady_clock::now();
     {   // PLE rows and token embeddings gathered on the host, then uploaded
         ggml_backend_tensor_set(h_tok_, hist + (n_hist - T), 0, (size_t) T * 4);
         ggml_context * c; ggml_cgraph * g; new_ctx(&c, &g);
@@ -1745,6 +1789,7 @@ bool engine::eval_prefill_big(const int32_t * hist, int32_t n_hist, int32_t T, s
                 ggml_view_3d(c, res_[0], n_embd, hc, T, res_[0]->nb[1], res_[0]->nb[2], 0)));
         run_on(g, true); ggml_free(c);
     }
+    t_pf_embed += std::chrono::duration<double>(std::chrono::steady_clock::now() - tple0).count();
 
     int cur_res = 0;
     bool pending = false;

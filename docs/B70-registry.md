@@ -436,3 +436,20 @@ an expert).
 48K synthetic prefill now: dense graphs 39.7 s (GATED_DELTA_NET's sequential recurrence ~26% of a DeltaNet layer's,
 ~2x the reference engine's; the hyper-connection glue), MoE 25.0 s (the IQ2 gate/up types still on the joint_matrix
 kernel, 13 ms against IQ3_S's 9.6 on the ESIMD one), expert reads 8.3 s, PLE 5.4 s, warm-up 2.6 s.
+
+### The draft head on the Swift model (2026-12-01)
+
+The base model's MTP head (Unsloth's shared-Q8_0, experts re-encoded to Q2_0, `scripts/b70/build-mtp-head.sh`) on the
+Swift GSQ-RCO IQ3_XXS trunk, Latin-script draft vocabulary (74,557 ids), one draft a step. The reference engine runs the
+same base head on this model (77% of drafts accepted in production).
+
+| Change | Measured | Status |
+|---|---|---|
+| The head on today's engine (split MoE, deferred settle, late fold untried under a verify step before) | drafts accepted 75-85% (essay / code / code at t=0.7); but a verify step cost 49-53 ms against ~25 for a plain token: 35 tok/s with the head against 40 without; bench 602 s, 29.2 ms/token (plain 526-551 s, 29.0-29.6) | the step cost below |
+| Per-kernel cost of a verify step (unitrace, warm replay, 256 tokens) | the Q2_0 down projections (half the layers) ran the per-expert loop at two positions: each expert dequantized to F16, then a GEMM, ~8 ms a step (513 dequant launches). Patch 01's per-token loop hands the one-token path token views, but the rebased tree's gate reads its operands from `dst->src`, which still named the two-position tensors | patch 48 |
+| Patch 48: the token's `dst` names the views | layer graphs at two positions 881 -> 556 us (recurrent), 1066 -> 781 us (attention), 1.3x a one-token graph; warm replay 29.2 -> 38.0 tok/s (plain 31.7); server essay / code / code-t07 47.1 / 40.6 / 46.0 tok/s, 512-token hot set 46.6-47.9 (plain 40.1); bench **493 s, decode 21.9 ms/token**, every answer correct | **adopted** |
+| The split MoE at two positions (`FTI_SPLIT_MOE=0`) | 881 vs 887 us a recurrent graph: neither helps nor hurts the verify step | unchanged |
+
+What an extra position still costs (unitrace, per step): the IQ gate/up experts +2.6 ms (each position's own), the
+Q5_K/Q6_K dense matvecs +1.3, IQ4_XS dense +1.0, the router's f32 GEMM +0.8 (MKL splits it in two kernels at two
+columns: 9 -> 25 us a layer), attention +0.7, the down projections +1.1; ~8 ms of kernels against ~12-15 ms measured.

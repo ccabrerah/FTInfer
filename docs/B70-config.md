@@ -52,7 +52,9 @@ every emitted token is the trunk's). `scripts/b70/fti-b70.sh` turns it on when `
 - **`--vram 24`**: the head takes the GB. At the limit (an image plus a 126K-token document, the 89K needle) ~0.45 GB
   stays free, nothing is evicted.
 
-Measured on short prompts against the same model without the head at `--vram 25`: ~+13% decode (essay ~35, code ~40,
+On the Swift GSQ-RCO IQ3_XXS model (2026-12-01, patch 48): drafts accepted 75-85%, a verify step ~1.5x a plain
+token; short prompts 46-48 tok/s against 40 without the head, the benchmark's decode 21.9 against 29.2 ms/token.
+Earlier, on overlay v4 against the same model without the head at `--vram 25`: ~+13% decode (essay ~35, code ~40,
 code at temperature 0.7 ~37 tok/s against ~31 / ~35 / ~34), single starts inside a ~10-15% start-to-start spread.
 The prefix cache keeps working: a checkpoint holds the head's state too.
 

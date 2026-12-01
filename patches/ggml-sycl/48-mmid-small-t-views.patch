@@ -1,0 +1,19 @@
+patch 48: patch 01's per-token MUL_MAT_ID loop (GGML_SYCL_MMID_SMALL_T, 2-8 tokens: the draft head's verify step) hands
+the fused one-token path token views of src1 and ids, but that path's gate reads its operands from dst->src
+(ggml_sycl_mul_mat_id_should_use_mmvq), which still named the T-token tensors: it declined every time and the op fell to
+the per-expert loop (each expert dequantized to F16, then a GEMM). The token's dst now names the views. Types patch 40
+does not take in one launch (Q2_0_SOA: the down projections of half the layers) run the one-token kernel per token again.
+
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 529c4a5fe..a39a8d03e 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -6323,6 +6323,8 @@ static void ggml_sycl_mul_mat_id(ggml_backend_sycl_context & ctx,
+             ggml_tensor dst_t = *dst;
+             dst_t.ne[2] = 1;
+             dst_t.data  = (char *) dst->data + t * nb2;
++            dst_t.src[1] = &src1_t;   // the fused path's gate reads its operands from dst (should_use_mmvq):
++            dst_t.src[2] = &ids_t;    // the token views, not the T-token tensors it would decline
+             ok = ggml_sycl_mul_mat_id_mmvq_fused(ctx, src0, &src1_t, &ids_t, &dst_t);
+             GGML_ASSERT(ok || t == 0);
+         }

@@ -812,7 +812,10 @@ expert_cache::census expert_cache::ram_census() const {
 bool expert_cache::would_promote(layer_pool & lp, uint32_t expert_id) {
     if (!vram_buf_ || lp.g_slots == 0 || lp.g_lent) return false;
     static const bool vram_lru = getenv("FTI_VRAM_LRU") != nullptr;
-    constexpr uint64_t STALE_FETCHES = 48 * 24;
+    // A resident unused for 256 decode tokens is replaceable whatever its count (was 24, upstream's constant): with the
+    // split MoE a RAM expert left on the CPU runs behind the GPU's MoE, so a promotion (a PCIe upload the next layer
+    // waits for) pays less often. Swift IQ3_XXS benchmark: promotions -28%, decode 30.1 -> 29.4 ms/token.
+    constexpr uint64_t STALE_FETCHES = 48 * 256;
     static thread_local uint64_t rng = 0x2545F4914F6CDD1Dull;
     uint32_t worst = UINT32_MAX; bool any = false;
     for (uint32_t k = 0; k < 16; k++) {
@@ -847,12 +850,12 @@ bool expert_cache::promote(layer_pool & lp, uint32_t expert_id, int32_t ram_slot
     // Hybrid, measured both ways on their own: pure recency churns the hot
     // set out to disk at short context (96.1% -> 94.4% hit), pure frequency
     // keeps a long prompt's experts in the tier after it (VRAM-served 59-65%
-    // against 80%). So: a resident unused for STALE_FETCHES fetches (24
+    // against 80%). So: a resident unused for STALE_FETCHES fetches (256
     // decoded tokens) is replaceable regardless of its count, the oldest of
     // them first; otherwise the least frequent, and only by a more frequent
     // newcomer. FTI_VRAM_LRU=1 is pure recency.
     static const bool vram_lru = getenv("FTI_VRAM_LRU") != nullptr;
-    constexpr uint64_t STALE_FETCHES = 48 * 24;
+    constexpr uint64_t STALE_FETCHES = 48 * 256;   // see would_promote
     static thread_local uint64_t rng = 0x853C49E6748FEA9Bull;
     int32_t  victim = -1, stale = -1;
     uint64_t oldest = UINT64_MAX, stale_oldest = UINT64_MAX;

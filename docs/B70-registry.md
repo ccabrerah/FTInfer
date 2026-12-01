@@ -379,7 +379,7 @@ summaries and a 48K-token document), every answer and vision check passing throu
 | Expert reads through the page cache (`FTI_DIRECT_IO=1` restores O_DIRECT) | device reads 740 -> 488 GB, benchmark 948 -> 796 s | adopted |
 | The launcher sets `FTI_RAM_EXCLUSIVE` (it was a deployment export) | inclusive tiers had mirrored VRAM in RAM: 796 -> 683 s, decode I/O 9.8 -> 3.1 ms/token, device reads 488 -> 200 GB | adopted |
 | `choose_victim(lp, claim)`: an admission check looks without claiming | a kept victim lost its device-layout flag (NaN logits or a double conversion on promotion); found through `FTI_ADMIT`; replay hash unchanged | adopted (fix) |
-| Patch 43, fused i-quant MoE gate + up + SwiGLU (`GGML_SYCL_MOE_IQ_GLU=1`) | bit-identical (decode logits hash); layer graphs recurrent 459 -> 432 us, attention 617 -> 590 us | adopted |
+| Patch 43, fused i-quant MoE gate + up + SwiGLU (`GGML_SYCL_MOE_IQ_GLU=1`) | bit-identical at one token (decode logits hash; 2-4 tokens not yet exercised); layer graphs recurrent 459 -> 432 us, attention 617 -> 590 us | adopted |
 | `KMP_BLOCKTIME=1` (was 0) | a lone CPU expert 345 -> 220 us; decode CPU experts 1.9 -> 1.0 ms/token; 10 ms slowed the layer graphs 11% | adopted |
 | `FTI_CB_TIER1=1`: a short prompt's VRAM experts in one graph per layer | short-prompt prefill 155.5 -> 142.5 s, MoE graphs 55.6 -> 39.7 s | adopted (engine default since 2026-12-01, no switch) |
 | `FTI_PF_ADMIT=1`: prefetch admission by decayed use count | RAM evictions halved, no net gain | dropped 2026-12-01 (`dropped-features.md`) |

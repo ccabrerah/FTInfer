@@ -1,19 +1,22 @@
 patch 43: fused MUL_MAT_ID(gate) + MUL_MAT_ID(up) + GLU(swiglu) for i-quant experts (IQ2_XXS/XS/S, IQ3_XXS/S) at 1-4
 tokens (GGML_SYCL_MOE_IQ_GLU=1): patch 08's matcher, one q8_1 quantization, one kernel per layer with mul_mat_vec_q_moe's lane
-mapping and reduction, so each product is bit-identical to the unfused one; writes op_silu(gate) * up as the GLU kernel does.
+mapping and reduction, so at one token each product is bit-identical to the unfused one (at 2-4 tokens, where the unfused
+MUL_MAT_ID takes another kernel, each token's products are a one-token step's); writes op_silu(gate) * up as the GLU kernel does.
 
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index c259d5b86..10620f5f2 100644
+index c259d5b86..529c4a5fe 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -5796,6 +5796,63 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
+@@ -5796,6 +5796,65 @@ static bool ggml_sycl_mmid_glu_q2w_fused(ggml_backend_sycl_context & ctx, ggml_c
      return true;
  }
  
 +// Patch 43: fused {MUL_MAT_ID(gate), MUL_MAT_ID(up), GLU(swiglu)} for i-quant experts (IQ2_XXS/XS/S, IQ3_XXS/S) at 1-4
 +// tokens (GGML_SYCL_MOE_IQ_GLU=1). The shape checks are patch 08's; the activation is quantized as the unfused MUL_MAT_ID
-+// quantizes it (quantize_q8_1, one row per token), and the kernel keeps its lane mapping and reduction order, so each
-+// gate/up product is bit-identical to the unfused one and the GLU output is op_silu(gate) * up as the GLU kernel writes it.
++// quantizes it (quantize_q8_1, one row per token), and the kernel keeps its lane mapping and reduction order: at one token each
++// gate/up product is bit-identical to the unfused one (upstream's one-token MoE kernel), and the GLU output is op_silu(gate) * up
++// as the GLU kernel writes it. At 2-4 tokens the unfused MUL_MAT_ID takes another kernel; there each token's products are the
++// ones a one-token step computes (not bit-identical to the unfused 2-4 token graph).
 +static bool moe_iq_glu_on() { static const bool v = [] { const char * e = getenv("GGML_SYCL_MOE_IQ_GLU"); return e && atoi(e) != 0; }(); return v; }
 +
 +static bool ggml_sycl_mmid_glu_iq_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
@@ -70,7 +73,7 @@ index c259d5b86..10620f5f2 100644
  // Fused dense-FFN mat-vec for the {mul_mat(gate), mul_mat(up), GLU} subgraph at node_idx.
  // Returns false if it declined, in which case the caller runs the three nodes normally.
  static bool ggml_sycl_mul_mat_glu_fused(ggml_backend_sycl_context & ctx, ggml_cgraph * cgraph, int node_idx) {
-@@ -8219,6 +8276,10 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -8219,6 +8278,10 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
              i += 2;
              continue;
          }
@@ -82,16 +85,17 @@ index c259d5b86..10620f5f2 100644
          bool ok = ggml_sycl_compute_forward(*sycl_ctx, node);
          if (node->op == GGML_OP_FLASH_ATTN_EXT) ggml_sycl_spf_check_after(*sycl_ctx, node);
 diff --git a/ggml/src/ggml-sycl/mmvq.cpp b/ggml/src/ggml-sycl/mmvq.cpp
-index 0ecfad322..2a213e90b 100644
+index 0ecfad322..0db559750 100644
 --- a/ggml/src/ggml-sycl/mmvq.cpp
 +++ b/ggml/src/ggml-sycl/mmvq.cpp
-@@ -3057,6 +3057,113 @@ static void launch_mul_mat_vec_q_moe(
+@@ -3057,6 +3057,114 @@ static void launch_mul_mat_vec_q_moe(
      });
  }
  
 +// ---- patch 43: fused gate + up + SwiGLU MoE matvec for the generic (i-quant) expert types, 1-4 tokens ----
 +// Per (token, expert slot, row) one subgroup computes gate . y and up . y with exactly mul_mat_vec_q_moe's lane mapping,
-+// per-lane accumulation and xor reduction, so each product is bit-identical to the unfused MUL_MAT_ID's, and writes the GLU
++// per-lane accumulation and xor reduction, so each product is bit-identical to the unfused one-token MUL_MAT_ID's (at 2-4
++// tokens upstream takes another kernel; each token's products are a one-token step's), and writes the GLU
 +// kernel's op_silu(gate) * up. One activation quantization instead of two, no gate/up intermediates, one launch instead of
 +// three, and SG_PER_WG rows per work-group instead of one.
 +template <int qk, int qi, typename block_q_t, int vdr, vec_dot_q_sycl_t vec_dot_q_sycl>
@@ -200,15 +204,16 @@ index 0ecfad322..2a213e90b 100644
      switch (src0_type) {
          case GGML_TYPE_Q4_0:
 diff --git a/ggml/src/ggml-sycl/mmvq.hpp b/ggml/src/ggml-sycl/mmvq.hpp
-index 615d7bfa6..4c880359b 100644
+index 615d7bfa6..9f5feef4f 100644
 --- a/ggml/src/ggml-sycl/mmvq.hpp
 +++ b/ggml/src/ggml-sycl/mmvq.hpp
-@@ -157,3 +157,10 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
+@@ -157,3 +157,11 @@ void ggml_sycl_mul_mat_vec_q2_0_moe_glu(const void * vx_gate, const void * vx_up
                                          float * dst_base, int ncols, int nrows, int n_experts_used,
                                          size_t stride_gate, size_t stride_up, size_t dst_row_stride, dpct::queue_ptr stream,
                                          bool soa = false, int n_tokens = 1, int y_tok_blocks = 0, int ids_tok_stride = 0, size_t dst_tok_stride = 0);
-+// Patch 43: fused i-quant MoE gate + up + SwiGLU for 1-4 tokens, each product bit-identical to the unfused MUL_MAT_ID
-+// (GGML_SYCL_MOE_IQ_GLU=1). False (nothing queued) for a type or shape it does not serve.
++// Patch 43: fused i-quant MoE gate + up + SwiGLU for 1-4 tokens, each product bit-identical to the unfused one-token
++// MUL_MAT_ID (at 2-4 tokens: each token as a one-token step) (GGML_SYCL_MOE_IQ_GLU=1). False (nothing queued) for a type
++// or shape it does not serve.
 +bool ggml_sycl_mul_mat_vec_q_moe_glu_supports_type(enum ggml_type type);
 +bool ggml_sycl_mul_mat_vec_q_moe_glu(enum ggml_type type, const void * vx_gate, const void * vx_up, const void * vy,
 +                                     const int32_t * ids_dev, float * dst_base, int ncols, int nrows, int n_ids,

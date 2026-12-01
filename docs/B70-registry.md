@@ -453,3 +453,9 @@ same base head on this model (77% of drafts accepted in production).
 What an extra position still costs (unitrace, per step): the IQ gate/up experts +2.6 ms (each position's own), the
 Q5_K/Q6_K dense matvecs +1.3, IQ4_XS dense +1.0, the router's f32 GEMM +0.8 (MKL splits it in two kernels at two
 columns: 9 -> 25 us a layer), attention +0.7, the down projections +1.1; ~8 ms of kernels against ~12-15 ms measured.
+
+| Change | Measured | Status |
+|---|---|---|
+| Patch 49: the routers' F32 GEMM on patch 05's wide-load matvec at 2-4 columns (one column stays on oneMKL) | warm replay with the head 38.0 -> 39.4 tok/s, layer graphs unchanged (553 / 790 us); server essay / code / code-t07 48.7 / 50.2 / 46.7 tok/s (47.1-47.5 / 40.6-42.5 / 43.8-46.0 before, within the run spread); no F32 mmvw launch in a plain replay | adopted (small) |
+| Two drafts a step (`--mtp-drafts 2`, `FTI_DRAFT_COST=0.45`: an extra position measured ~0.48 of a plain step) | the cost model keeps one draft on essay and code; code at t=0.7 takes two: 2.16 tokens a step but 48.8 ms a step, 44.4 tok/s against 46.7 with one | rejected: one draft |
+| Reference decode hash (replay, warm start off, 384 positions) | moved c8317431a2a4ff9b -> **06d1598c2189526f** (deterministic, NLL 0.1646 -> 0.1647). Bisected by rebuilding: the gap16-era tree gives c8317431; + patches 46/47 065b10623d2a89e5 (with Q2_0 off the grouped path c8317431 again); + patch 48 06d1598c; + patch 49 unchanged; patch 45 exact. The replay's prompt is 8 tokens (`--prompt` takes token ids), a MUL_MAT_ID batch both patches route on purpose (Q2_0 grouped; 2-8 tokens per token on the fused kernel); one-token decode is untouched. Env bisection had been void: the launcher exported most switches unconditionally, a caller's 0 ignored -- every export now defaults (`X=${X:-v}`) | new reference |

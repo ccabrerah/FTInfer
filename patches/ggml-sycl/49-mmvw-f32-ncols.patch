@@ -1,0 +1,71 @@
+patch 49: F32 weights in patch 05's wide-load matvec (GGML_SYCL_MMVW) at 2-4 tokens: the MoE routers (512 x 2560 F32)
+of a draft-head verify step. oneMKL splits that GEMM into two kernels at two columns, ~25 us a layer against ~9 at one
+token. One token stays on oneMKL (bit-identical); rows shorter than 1,024 stay on the small-K kernel.
+
+diff --git a/ggml/src/ggml-sycl/mmvw.cpp b/ggml/src/ggml-sycl/mmvw.cpp
+index 5d07e9a71..350be11b0 100644
+--- a/ggml/src/ggml-sycl/mmvw.cpp
++++ b/ggml/src/ggml-sycl/mmvw.cpp
+@@ -11,6 +11,8 @@
+ // row reduce within their subgroup, then across subgroups through local memory.
+ #include "mmvw.hpp"
+ 
++#include <type_traits>
++
+ namespace {
+ 
+ constexpr int MMVW_WG = 256;
+@@ -19,6 +21,7 @@ constexpr int MMVW_MAX_NT = 4;   // tokens per call (the MTP verify step)
+ template <typename T> inline float mmvw_to_f32(T v);
+ template <> inline float mmvw_to_f32<sycl::half>(sycl::half v) { return (float) v; }
+ template <> inline float mmvw_to_f32<sycl::ext::oneapi::bfloat16>(sycl::ext::oneapi::bfloat16 v) { return (float) v; }
++template <> inline float mmvw_to_f32<float>(float v) { return v; }
+ 
+ template <typename T, int TPR, int NT, bool SILU = false>
+ void mmvw_kernel(const T * __restrict__ W, const float * __restrict__ x, float * __restrict__ y,
+@@ -38,10 +41,17 @@ void mmvw_kernel(const T * __restrict__ W, const float * __restrict__ x, float *
+     if (row < nrows) {
+         const T * wr = W + row * row_stride;
+         for (int64_t k = (int64_t) t * 8; k < ncols; k += (int64_t) TPR * 8) {
+-            const sycl::vec<uint16_t, 8> wv = *reinterpret_cast<const sycl::vec<uint16_t, 8> *>(wr + k);
+             T w8[8];
++            if constexpr (std::is_same_v<T, float>) {   // f32 weights (patch 49): two 16-byte loads
++                const sycl::float4 w0 = *reinterpret_cast<const sycl::float4 *>(wr + k);
++                const sycl::float4 w1 = *reinterpret_cast<const sycl::float4 *>(wr + k + 4);
++                w8[0] = w0.x(); w8[1] = w0.y(); w8[2] = w0.z(); w8[3] = w0.w();
++                w8[4] = w1.x(); w8[5] = w1.y(); w8[6] = w1.z(); w8[7] = w1.w();
++            } else {
++                const sycl::vec<uint16_t, 8> wv = *reinterpret_cast<const sycl::vec<uint16_t, 8> *>(wr + k);
+ #pragma unroll
+-            for (int j = 0; j < 8; j++) w8[j] = sycl::bit_cast<T>(wv[j]);
++                for (int j = 0; j < 8; j++) w8[j] = sycl::bit_cast<T>(wv[j]);
++            }
+ #pragma unroll
+             for (int c = 0; c < NT; c++) {   // the one-token expression, per column
+                 const sycl::float4 x0 = *reinterpret_cast<const sycl::float4 *>(x + c * xs + k);
+@@ -126,10 +136,14 @@ bool ggml_sycl_mmvw_enabled() {
+ }
+ 
+ bool ggml_sycl_mmvw_supported(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst) {
+-    if (src0->type != GGML_TYPE_BF16 && src0->type != GGML_TYPE_F16) return false;
++    if (src0->type != GGML_TYPE_BF16 && src0->type != GGML_TYPE_F16 && src0->type != GGML_TYPE_F32) return false;
+     if (src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) return false;
+     // 1-4 tokens (decode, an MTP verify step), no batch dimensions
+     if (src1->ne[1] < 1 || src1->ne[1] > MMVW_MAX_NT || src1->ne[2] != 1 || src1->ne[3] != 1) return false;
++    // F32 weights (patch 49, the MoE routers): 2-4 tokens only, where oneMKL splits a 512 x 2560 GEMM into two kernels
++    // (~25 us against ~9 at one token); one token stays on oneMKL, bit-identical. Long rows only: short ones (the
++    // stream means, K <= 32) belong to the small-K kernel below.
++    if (src0->type == GGML_TYPE_F32 && (src1->ne[1] < 2 || src0->ne[0] < 1024)) return false;
+     if (src0->ne[2] != 1 || src0->ne[3] != 1) return false;
+     const int64_t ncols = src0->ne[0];
+     if (ncols % 8 != 0 || src1->ne[0] != ncols) return false;
+@@ -154,6 +168,9 @@ void ggml_sycl_mmvw(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, c
+     if (src0->type == GGML_TYPE_BF16) {
+         if (silu) mmvw_dispatch<sycl::ext::oneapi::bfloat16, true>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);
+         else      mmvw_dispatch<sycl::ext::oneapi::bfloat16>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);
++    } else if (src0->type == GGML_TYPE_F32) {
++        if (silu) mmvw_dispatch<float, true>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);
++        else      mmvw_dispatch<float>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);
+     } else {
+         if (silu) mmvw_dispatch<sycl::half, true>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);
+         else      mmvw_dispatch<sycl::half>(src0->data, x, y, ncols, nrows, row_stride, nt, xs, ys, stream);

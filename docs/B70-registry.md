@@ -418,3 +418,21 @@ engines: 607 vs 698 s), so the rows below compare decode ms/token from the reque
 | Promotion settle after the next layer's routing event (no device sync after A2) | settle 2.4 -> 0.2 ms/token, layers +1.9; decode A-B-B-A (off / on / on / off) 29.7 / 29.0 / 29.2 / 29.2 ms/token, and lower in all four earlier bench pairs | adopted |
 | Shared expert in A2 | no gain in replays | rejected (`dropped-features.md`) |
 | Global (layer, expert) ranking for the tiers instead of per-layer | offline: 90.2% vs 89.7% of routed uses in VRAM | not built |
+
+### Long prompts (2026-12-01, afternoon)
+
+A 48K prompt took 88 s against the reference engine's 44. Measured with fti-gen's full prefill split (12,288 and 49,152
+synthetic token ids) and a MUL_MAT_ID micro-benchmark at prompt shapes (6,144 tokens, 512 experts, 10 used, ~120 rows
+an expert).
+
+| Change | Measured | Status |
+|---|---|---|
+| PLE row pages hinted (WILLNEED, 8 threads) before the host gather (`FTI_PLE_WILLNEED=0` off) | the gather was 5.0-6.5 s of a 12K prefill, untimed: 1.35 s; 12K prefill 29-31 -> 26-27 s | adopted |
+| `GGML_SYCL_MMID_SCHED=3`: the grouped dequant-GEMM for wide expert slices (> 64 rows; per-expert loop before) | IQ2 gate 23 -> 13 ms, IQ3_S 23 -> 9.6, IQ4_NL down 24 -> 5.6; 48K: MoE 30.1 -> 25.0 s but dense graphs +3 s (unexplained, seen twice), net 84.9 -> 82.4 s; benchmark's real 48K prompt 81.9 -> 78.9 s | adopted (launcher) |
+| Patch 46 (Q2_0 in the fused dequant-GEMM), patch 47 (Q2_0 in its ESIMD grouped kernel) | Q2_0 down 16.0 -> 13.5 -> 5.0 ms a chunk; NMSE vs CPU unchanged | adopted |
+| The XMX gather off for the i-quant gate/up types (`GGML_SYCL_XMX_GATHER_TYPES`) | no change: at ~120 rows an expert neither path ran (the per-expert loop did) | not needed |
+| Patch 45 (OUT_PROD 3-D range) | exact; no prefill change | rejected (`dropped-features.md`) |
+
+48K synthetic prefill now: dense graphs 39.7 s (GATED_DELTA_NET's sequential recurrence ~26% of a DeltaNet layer's,
+~2x the reference engine's; the hyper-connection glue), MoE 25.0 s (the IQ2 gate/up types still on the joint_matrix
+kernel, 13 ms against IQ3_S's 9.6 on the ESIMD one), expert reads 8.3 s, PLE 5.4 s, warm-up 2.6 s.

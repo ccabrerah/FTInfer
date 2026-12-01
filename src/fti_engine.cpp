@@ -759,11 +759,12 @@ static ggml_tensor * moe_id_graph(ggml_context * c, const tier_view & tv,
     ggml_tensor * up   = ggml_mul_mat_id(c, as[EXPERT_UP],   x, ids);
     ggml_tensor * act  = ggml_swiglu_split(c, gate, up);                        // silu(gate) * up, one op; fused with the matmuls on CUDA
     ggml_tensor * down = ggml_mul_mat_id(c, as[EXPERT_DOWN], act, ids);        // [n_embd, n, T]
-    if (fused_sum && T <= 2) {
+    if (fused_sum && T <= 1 + (int64_t) engine::MTP_MAX_DRAFTS) {
         // The weighted sum of the n expert rows as one matmul over the transposed
         // rows: two kernels instead of a multiply and n-1 adds. A different
         // summation order, so only the GPU graphs ask for it; the CPU path keeps
-        // the sequential sum it is validated with. Batched over the T positions.
+        // the sequential sum it is validated with. Batched over the T positions,
+        // up to a verify step's (at 3-4 the multiply and nine adds cost ~1.2 ms a step).
         ggml_tensor * dt = ggml_reshape_3d(c, ggml_cont(c, ggml_permute(c, down, 1, 0, 2, 3)), n, n_embd, T);   // [n, n_embd, T]
         ggml_tensor * wv = ggml_reshape_3d(c, ggml_is_contiguous(w) ? w : ggml_cont(c, w), n, 1, T);          // [n, 1, T]; a cont is a kernel even on contiguous input
         return ggml_reshape_2d(c, ggml_mul_mat(c, dt, wv), n_embd, T);                                          // [n_embd, T]
@@ -2138,11 +2139,12 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
     // gallocr leaves a node that already has data alone, views derive theirs from
     // it, and the backend computes straight into it. Every read of the same
     // persistent tensor in this graph -- the fold of the previous layer's partials
-    // and activation -- precedes the write in dependency order. One token only,
-    // contiguous, same type, and the node must be the view root (offset 0).
+    // and activation -- precedes the write in dependency order. Up to a verify
+    // step's positions (and the size check below), contiguous, same type, and the
+    // node must be the view root (offset 0).
     auto place = [&](ggml_tensor * t, ggml_tensor * dst, size_t dst_off) -> bool {
         static const bool no_place = getenv("FTI_NO_INPLACE") != nullptr;
-        if (no_place || T > 2 || !dst || !dst->data || !dst->buffer) return false;
+        if (no_place || T > 1 + MTP_MAX_DRAFTS || !dst || !dst->data || !dst->buffer) return false;
         ggml_tensor * root = t; size_t off = 0;
         while (root->view_src) { off += root->view_offs; root = root->view_src; }
         if (off != 0 || root->data || root->type != dst->type || !ggml_is_contiguous(root)) return false;

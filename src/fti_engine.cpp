@@ -2036,7 +2036,8 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
     // The decode split counters are for decode only: a prompt's eval puts them back on every return path.
     struct split_guard {
         engine & e; bool on; decltype(t_io) io, la, mg, mc, ms; decltype(n_exp_gpu) ng, nc;
-        ~split_guard() { if (on) { e.t_io = io; e.t_layerA = la; e.t_moe_gpu = mg; e.t_moe_cpu = mc; e.t_moe_gpu_sync = ms; e.n_exp_gpu = ng; e.n_exp_cpu = nc; } }
+        ~split_guard() { if (on) { e.t_pb_io += e.t_io - io; e.t_pb_layerA += e.t_layerA - la; e.t_pb_moe_gpu += e.t_moe_gpu - mg; e.t_pb_moe_cpu += e.t_moe_cpu - mc;
+                                   e.t_io = io; e.t_layerA = la; e.t_moe_gpu = mg; e.t_moe_cpu = mc; e.t_moe_gpu_sync = ms; e.n_exp_gpu = ng; e.n_exp_cpu = nc; } }
     } split_guard_{*this, !decode, t_io, t_layerA, t_moe_gpu, t_moe_cpu, t_moe_gpu_sync, n_exp_gpu, n_exp_cpu};
     if (mtp_on_ && T > 1 && !force_decode && n_past > 0 && mtp_kv_valid_) {
         // A later turn: the head's row for the last decoded position pairs its
@@ -3259,6 +3260,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 const auto tm0 = std::chrono::steady_clock::now();
 
                 std::fill(pos.begin(), pos.end(), -1);
+                const auto tup0 = std::chrono::steady_clock::now();
                 tt.slots.assign(n, -1); ts.slots.assign(n, -1);
                 std::vector<int32_t> mem_t, mem_s;
                 uint32_t m = 0;   // scratch slots used, packed from 0
@@ -3283,9 +3285,11 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 for (int q = 0; q < EXPERT_NPARTS; q++)
                     ggml_backend_tensor_memset(scr_xfer_, 0, scr_part_off_[q] + (size_t) m * slice[q], 8192);
 
+                t_pb_upload += std::chrono::duration<double>(std::chrono::steady_clock::now() - tup0).count();
                 build_term(tt, mem_t);
                 build_term(ts, mem_s);
                 if (tt.width == 0 && ts.width == 0) continue;
+                const auto tmc0 = std::chrono::steady_clock::now();
 
                 ggml_context * c; ggml_cgraph * g; new_ctx(&c, &g);
                 ggml_tensor * acc = v2(c, t_pg_);
@@ -3316,6 +3320,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                     fprintf(stderr, "[fti] compute failed\n"); abort();
                 }
                 ggml_free(c);
+                t_pb_mcompute += std::chrono::duration<double>(std::chrono::steady_clock::now() - tmc0).count();
                 t_moe_gpu += std::chrono::duration<double>(std::chrono::steady_clock::now() - tm0).count();
                 n_exp_gpu += n;
             }

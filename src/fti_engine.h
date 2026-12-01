@@ -352,6 +352,9 @@ public:
     double t_prefill = 0, t_decode = 0, t_io = 0, t_warm = 0;
     double graph_a_mb = 0; int graph_a_n = 0;   // layer-graph compute buffers (cached + parked), as of the last eval; for /stats
     double t_pf_graphA = 0, t_pf_moe = 0, t_pf_read = 0;   // where a layer-major prefill's time goes
+    // where a prompt batch's time goes (eval_batch, not decode): the decode split counters' share, taken before split_guard
+    // restores them, and on the cache-batched path the uploads of non-VRAM experts and the MoE graphs (FTI_REQ_PROFILE)
+    double t_pb_layerA = 0, t_pb_io = 0, t_pb_moe_gpu = 0, t_pb_moe_cpu = 0, t_pb_upload = 0, t_pb_mcompute = 0;
     double t_pf_zero = 0, t_pf_readback = 0, t_pf_sync = 0, t_pf_prefetch = 0, t_pf_head = 0;   // previously untimed prefill phases
     double t_pf_attn_in = 0, t_pf_pos = 0;   // mask/indexer build and position upload, per chunk
     double t_qsa_cellblk = 0, t_qsa_blkidx = 0, t_qsa_bias = 0, t_qsa_upload = 0;   // inside t_pf_attn_in

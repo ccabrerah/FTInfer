@@ -2959,18 +2959,18 @@ int main(int argc, char ** argv) {
         if (req_profile) {
             static std::mutex prof_mu;   // requests can finish on different HTTP threads (--timeshare)
             std::lock_guard<std::mutex> prof_lk(prof_mu);
-            struct snap { double v[17]; uint64_t n[24]; };
+            struct snap { double v[23]; uint64_t n[24]; };
             const auto & e = S.eng; const auto & c = e.cache_stats();
             const snap cur = {{e.t_prefill, e.t_pf_graphA, e.t_pf_moe, e.t_pf_read, e.t_decode, e.t_layerA, e.t_moe_gpu, e.t_moe_cpu,
                                e.t_io, e.t_settle_promo, e.t_readback, e.t_prefetch, e.t_uploads, e.t_head, e.t_inputs,
-                               c.t_lend_restore, e.t_warm},
+                               c.t_lend_restore, e.t_warm, e.t_pb_layerA, e.t_pb_io, e.t_pb_moe_gpu, e.t_pb_moe_cpu, e.t_pb_upload, e.t_pb_mcompute},
                               {(uint64_t) e.n_decode, e.n_exp_cpu, c.lookups, c.hits, c.gpu_hits, c.bytes_from_disk, c.promotions,
                                e.pred_hits, e.pred_total, e.prefill_bytes_read(), e.prefill_bytes_from_ram(), e.prefill_bytes_from_vram(),
                                c.lend_restore_bytes, c.bytes_disk_fetch, c.bytes_disk_now, c.bytes_disk_batch, c.bytes_disk_pf,
                                c.batch_lookups, c.batch_misses, c.evictions, c.swap_evictions, c.swap_dropped, c.pf_wasted, c.pf_hinted}};
             static snap prev = {};
-            double d[17]; uint64_t n[24];
-            for (int i = 0; i < 17; i++) d[i] = cur.v[i] - prev.v[i];
+            double d[23]; uint64_t n[24];
+            for (int i = 0; i < 23; i++) d[i] = cur.v[i] - prev.v[i];
             for (int i = 0; i < 24; i++) n[i] = cur.n[i] - prev.n[i];
             prev = cur;
             const double host = d[10] + d[11] + d[12];
@@ -2979,13 +2979,15 @@ int main(int argc, char ** argv) {
                             " | decode %.2f s / %llu tok: layers %.2f, moe gpu %.2f, moe cpu %.2f (%llu exp), io %.2f, settle %.2f, host %.2f,"
                             " head %.2f, rest %.2f | lookups %llu: hit %.1f%%, vram %.1f%%, %.0f MB from disk, %llu promotions, pred %.1f%%"
                             " | lend restore %.2f s %.0f MB | disk MB: fetch %.0f, sync %.0f, batch %.0f, prefetch %.0f | batch %llu lookups %llu misses"
-                            " | evictions %llu (by swaps %llu), swaps dropped %llu, prefetch wasted %llu, hinted %llu\n",
+                            " | evictions %llu (by swaps %llu), swaps dropped %llu, prefetch wasted %llu, hinted %llu"
+                            " | prompt batch: layers %.2f, reads %.2f, moe %.2f (uploads %.2f, graphs %.2f), cpu moe %.2f\n",
                     Q.id.c_str(), d[0], d[1], d[2], d[3], n[9] / 1e9, n[10] / 1e9, n[11] / 1e9,
                     d[4], (unsigned long long) n[0], d[5], d[6], d[7], (unsigned long long) n[1], d[8], d[9], host, d[13], d[4] - known,
                     (unsigned long long) n[2], n[2] ? 100.0 * n[3] / n[2] : 0.0, n[2] ? 100.0 * n[4] / n[2] : 0.0, n[5] / 1e6,
                     (unsigned long long) n[6], n[8] ? 100.0 * n[7] / n[8] : 0.0, d[15], n[12] / 1e6,
                     n[13] / 1e6, n[14] / 1e6, n[15] / 1e6, n[16] / 1e6, (unsigned long long) n[17], (unsigned long long) n[18],
-                    (unsigned long long) n[19], (unsigned long long) n[20], (unsigned long long) n[21], (unsigned long long) n[22], (unsigned long long) n[23]);
+                    (unsigned long long) n[19], (unsigned long long) n[20], (unsigned long long) n[21], (unsigned long long) n[22], (unsigned long long) n[23],
+                    d[17], d[18], d[19], d[21], d[22], d[20]);
         }
     };
     auto run_batch = [&](chat_request & Q, const server::prompt & P, chat_result & C, std::string & err) -> bool {

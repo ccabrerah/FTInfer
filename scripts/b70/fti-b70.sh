@@ -47,6 +47,7 @@ export GGML_SYCL_FUSE_SCALE_SILU=1 GGML_SYCL_FUSE_GATE_BCAST=1 GGML_SYCL_FUSE_RO
 export GGML_SYCL_FUSE_CONV_T=1 GGML_SYCL_FUSE_POOL=1 GGML_SYCL_FUSE_MASK=1                                     # decode glue, round 2 (patch 38, bit-identical): layer graphs -2.3%
 export GGML_SYCL_FUSE_MULTI_MMV=1 FTI_MMV_ADJACENT=1                                              # a verify step's q8_0 projections of one input as one launch (patch 39 + the engine's node order, bit-identical): layer graphs -1.3%
 export GGML_SYCL_MMID_SOA_T=1 GGML_SYCL_FUSE_MULTI_MMV_GLU=1 GGML_SYCL_LIDX_DECODE=1 GGML_SYCL_TOPK_SCAN=1 GGML_SYCL_FUSE_MOESUM_W=1 GGML_SYCL_FUSE_PACK_IDS=1   # decode round 4 (patch 40, bit-identical): short -1.3%, 52K context -2.1%
+export GGML_SYCL_MOE_IQ_GLU=1                                                                       # i-quant expert gate + up + swiglu as one kernel (patch 43, bit-identical): layer graphs -5% on an IQ2/IQ3 gate/up model
 # The MTP draft head (docs/B70-config.md, "MTP"): FTI_B70_MTP = the head (its experts in Q2_0, all on the device),
 # FTI_B70_DRAFT_VOCAB = the token ids it may draft (optional). One draft per step, no layer-0 prefetch pass, and the
 # expert tier one GB smaller for the head.

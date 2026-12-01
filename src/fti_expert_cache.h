@@ -487,7 +487,10 @@ private:
     void prefetch_settle_layer(uint32_t layer);
     void prefetch_settle_for(uint32_t layer, const uint32_t * ids, uint32_t n);
     bool pf_layer_pending(uint32_t layer) const;
-    int32_t  choose_victim(layer_pool & lp);
+    // claim = false: only look. A claimed victim is about to be refilled, so its device-layout flag (slot_soa) is cleared;
+    // a caller that may still decide not to refill (an admission check) must not claim, or the kept block's flag is lost
+    // and its device-layout bytes are later used as the file's layout (NaN scales; a promotion converts them twice)
+    int32_t  choose_victim(layer_pool & lp, bool claim = true);
     bool   would_promote(layer_pool & lp, uint32_t expert_id);   // promote()'s victim rule, without acting
     uint32_t n_hot_shards_ = 0;   // io_pf_ opens the hot shards then the cold ones
     uint8_t * slot_ptr(layer_pool & lp, uint32_t slot) const { return lp.base + (size_t) slot * lp.block_bytes; }

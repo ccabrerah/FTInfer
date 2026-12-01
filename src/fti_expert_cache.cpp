@@ -654,7 +654,7 @@ int32_t expert_cache::find_slot(layer_pool & lp, uint32_t expert_id) const {
     return s;
 }
 
-int32_t expert_cache::choose_victim(layer_pool & lp) {
+int32_t expert_cache::choose_victim(layer_pool & lp, bool claim) {
     // Prefer a never-used slot, else sampled-LFU over 8 candidates. Sampling
     // keeps eviction O(1) while still tracking the heavy skew in routing.
     //
@@ -698,7 +698,7 @@ int32_t expert_cache::choose_victim(layer_pool & lp) {
         for (uint32_t s = 0; s < lp.n_slots; s++)
             if (!lp.slot_pinned[s] && !in_flight(s)) { best = (int32_t) s; break; }
     }
-    if (best >= 0) lp.slot_soa[best] = 0;   // about to be refilled
+    if (best >= 0 && claim) lp.slot_soa[best] = 0;   // about to be refilled (an empty slot, returned above, holds nothing)
     return best;
 }
 
@@ -873,8 +873,11 @@ bool expert_cache::promote(layer_pool & lp, uint32_t expert_id, int32_t ram_slot
                 if (lp.slot_expert[f] == SLOT_EMPTY && !lp.slot_pinned[f]) to = f;
             }
             if (to < 0) {
-                to = choose_victim(lp);
-                if (to == ram_slot) to = -1;   // never: in live_ / pending (the caller's own slot)
+                // Look, do not claim: the refill below clears slot_soa[to] itself, and a pick of the promotion's own source slot
+                // (possible from the lend refill, the restore and the warm start, where it is not in live_) is discarded -- a
+                // claim would have cleared that slot's device-layout flag and the upload below would convert its bytes twice
+                to = choose_victim(lp, /*claim=*/false);
+                if (to == ram_slot) to = -1;
                 if (to >= 0 && lp.slot_expert[to] != SLOT_EMPTY) {
                     if (lp.slot_speculative[to]) st_.pf_wasted++;
                     lp.expert_slot[lp.slot_expert[to]] = -1;
@@ -2046,7 +2049,7 @@ void expert_cache::prefetch_begin(const pf_set * sets, uint32_t n_sets) {
             const int32_t cs = lp.expert_slot[e];
             if (cs >= 0 && lp.slot_expert[cs] == (uint16_t) e) continue;
 
-            const int32_t v = choose_victim(lp);
+            const int32_t v = choose_victim(lp, /*claim=*/!cfg_.pf_admit);   // FTI_PF_ADMIT may keep the victim: look first
             if (v < 0) continue;
             if (cfg_.pf_admit && lp.slot_expert[v] != SLOT_EMPTY && lp.ef[e] <= lp.ef[lp.slot_expert[v]]) {
                 // FTI_PF_ADMIT: a guess does not evict a resident used at least as often; warm the page cache instead
@@ -2060,6 +2063,7 @@ void expert_cache::prefetch_begin(const pf_set * sets, uint32_t n_sets) {
                 }
                 continue;
             }
+            if (cfg_.pf_admit) lp.slot_soa[v] = 0;   // claimed now: about to be refilled
             if (lp.slot_expert[v] != SLOT_EMPTY) {
                 // A speculative block that never got used is pure waste; count it.
                 if (lp.slot_speculative[v]) st_.pf_wasted++;

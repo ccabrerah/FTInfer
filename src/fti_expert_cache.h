@@ -381,6 +381,10 @@ private:
         // cache could not tell a one-off expert from a hot one it had just
         // re-admitted. 512 counters per layer is 98 KB for the whole model.
         std::vector<uint32_t> ef;
+        // The same uses, never halved (saturating), carried across runs in the warm file: the warm start's ranking. ef
+        // alone was halved every age_every lookups (~170 decode tokens), so after a long run about half the experts had
+        // decayed to 0 and the warm start left the tiers part empty (10448 of 13649 VRAM slots, 236 of 5979 RAM slots).
+        std::vector<uint32_t> lc;
         std::vector<uint64_t> slot_used;   // tick of last use, for recency
         std::vector<int32_t>  expert_slot;         // expert id -> slot, or -1
         // Whether this expert has ever been fetched. First touch may come from

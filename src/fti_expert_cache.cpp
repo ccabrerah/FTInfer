@@ -211,6 +211,7 @@ bool expert_cache::init(const model_index * hot, const model_index * cold,
         lp.slot_soa.assign(lp.n_slots, 0);
         lp.slot_freq.assign(lp.n_slots, 0);
         lp.ef.assign(hot->hp().n_expert, 0);
+        lp.lc.assign(hot->hp().n_expert, 0);
         lp.slot_used.assign(lp.n_slots, 0);
         lp.expert_slot.assign(hot->hp().n_expert, -1);
         lp.seen.assign(hot->hp().n_expert, 0);
@@ -264,15 +265,37 @@ bool expert_cache::init(const model_index * hot, const model_index * cold,
         if (ggml_backend_buffer_t probe = ggml_backend_buft_alloc_buffer(cfg.vram_buft, cfg.vram_reserve)) {
             ggml_backend_buffer_free(probe);
         }
+        // The largest tier that fits with the reservation, to ~0.2%: a bisection on one scale of every layer's slot
+        // count. (The 4% steps this replaced left up to ~1 GB of free device memory unused: a tier asked for 24 or 25 GB
+        // came out at the same 22.9 GB; fitted, --vram 24 gives 13,835 blocks instead of 13,649.)
         ggml_backend_buffer_t fit = nullptr;
-        while (want > std::max<size_t>(256ull << 20, lend + (1ull << 20)) &&
-               !(fit = alloc_vram(cfg.vram_buft, want + cfg.vram_reserve))) {
-            want = 1ull << 20;
+        const size_t floor_bytes = std::max<size_t>(256ull << 20, lend + (1ull << 20));
+        const std::vector<uint32_t> g0 = gslots;
+        auto size_at = [&](double s) {
+            size_t w = 1ull << 20;
             for (uint32_t il = 0; il < n_layer; il++) {
-                gslots[il] = (uint32_t) std::max<size_t>(1, (size_t) (gslots[il] * 0.96));
-                want += (size_t) gslots[il] * nat[il] + TIER_PAD;
+                gslots[il] = (uint32_t) std::max<size_t>(1, (size_t) (g0[il] * s));
+                w += (size_t) gslots[il] * nat[il] + TIER_PAD;
             }
-            if (lend && want < lend + (1ull << 20)) want = lend + (1ull << 20);
+            if (lend && w < lend + (1ull << 20)) w = lend + (1ull << 20);
+            return w;
+        };
+        if (want > floor_bytes && !(fit = alloc_vram(cfg.vram_buft, want + cfg.vram_reserve))) {
+            double lo = 0.0, hi = 1.0;
+            for (int it = 0; it < 9; it++) {
+                const double mid = 0.5 * (lo + hi);
+                const size_t w = size_at(mid);
+                if (w <= floor_bytes) { lo = mid; continue; }
+                if (ggml_backend_buffer_t b = alloc_vram(cfg.vram_buft, w + cfg.vram_reserve)) { ggml_backend_buffer_free(b); lo = mid; }
+                else hi = mid;
+            }
+            want = size_at(lo);
+            // A probe that fitted can still miss on the real allocation (something else took memory meanwhile):
+            // step down from there as before rather than lose the tier.
+            for (double s = lo; want > floor_bytes && !(fit = alloc_vram(cfg.vram_buft, want + cfg.vram_reserve)); ) {
+                s *= 0.96;
+                want = size_at(s);
+            }
         }
         if (fit) ggml_backend_buffer_free(fit);
         if (!fit) {
@@ -1017,6 +1040,7 @@ bool expert_cache::fetch_begin(uint32_t layer, const uint32_t * expert_ids, uint
         const uint32_t e = expert_ids[i];
         st_.lookups++;
         lp.ef[e]++;
+        if (lp.lc[e] != UINT32_MAX) lp.lc[e]++;
         if (++ef_ticks_ >= cfg_.age_every) {
             // Halve every counter so old popularity decays; ordering is
             // preserved, and it keeps an early-hot expert from pinning a slot.
@@ -1524,9 +1548,12 @@ void expert_cache::settle_promotions_layer() {
 }
 
 // ---- warm start (FTI_WARM_COUNTS) ----
+// File: warm_hdr, then n_layer x n_expert u32 decayed counts (ef); version 02 adds n_layer x n_expert u32 lifetime counts
+// (lc), the ranking. A version 01 file (ef only) loads with lc = ef.
 namespace {
 struct warm_hdr { char magic[8]; uint32_t n_layer, n_expert; };
-const char WARM_MAGIC[8] = { 'Q', 'W', 'F', 'N', 'E', 'F', '0', '1' };
+const char WARM_MAGIC_V1[8] = { 'Q', 'W', 'F', 'N', 'E', 'F', '0', '1' };
+const char WARM_MAGIC[8]    = { 'Q', 'W', 'F', 'N', 'E', 'F', '0', '2' };
 }
 
 bool expert_cache::warm_counts_load(const std::string & path) {
@@ -1535,20 +1562,30 @@ bool expert_cache::warm_counts_load(const std::string & path) {
     if (!f) return false;
     warm_hdr h{};
     const uint32_t n_expert = blk_.empty() ? 0 : (uint32_t) blk_[0].ef.size();
-    bool ok = fread(&h, sizeof h, 1, f) == 1 && memcmp(h.magic, WARM_MAGIC, 8) == 0 && h.n_layer == blk_.size() && h.n_expert == n_expert;
-    std::vector<uint32_t> buf((size_t) blk_.size() * n_expert);
-    ok = ok && fread(buf.data(), 4, buf.size(), f) == buf.size();
+    const size_t   n_all    = (size_t) blk_.size() * n_expert;
+    bool ok = fread(&h, sizeof h, 1, f) == 1 && h.n_layer == blk_.size() && h.n_expert == n_expert;
+    const bool v2 = ok && memcmp(h.magic, WARM_MAGIC, 8) == 0;
+    ok = ok && (v2 || memcmp(h.magic, WARM_MAGIC_V1, 8) == 0);
+    std::vector<uint32_t> ef(n_all), lc;
+    ok = ok && fread(ef.data(), 4, n_all, f) == n_all;
+    if (ok && v2) { lc.resize(n_all); ok = fread(lc.data(), 4, n_all, f) == n_all; }
     fclose(f);
     if (!ok) { fprintf(stderr, "[fti] warm counts: %s does not match this model: ignored\n", path.c_str()); return false; }
+    if (!v2) lc = ef;
     warm_lists_.assign(blk_.size(), {});
+    size_t ranked = 0;
     for (uint32_t il = 0; il < blk_.size(); il++) {
         layer_pool & lp = blk_[il];
-        memcpy(lp.ef.data(), buf.data() + (size_t) il * n_expert, (size_t) n_expert * 4);
+        memcpy(lp.ef.data(), ef.data() + (size_t) il * n_expert, (size_t) n_expert * 4);
+        memcpy(lp.lc.data(), lc.data() + (size_t) il * n_expert, (size_t) n_expert * 4);
         std::vector<uint16_t> ord;
-        for (uint32_t e = 0; e < n_expert; e++) if (lp.ef[e]) ord.push_back((uint16_t) e);
-        std::stable_sort(ord.begin(), ord.end(), [&](uint16_t a, uint16_t b) { return lp.ef[a] > lp.ef[b]; });
+        for (uint32_t e = 0; e < n_expert; e++) if (lp.lc[e] || lp.ef[e]) ord.push_back((uint16_t) e);
+        std::stable_sort(ord.begin(), ord.end(), [&](uint16_t a, uint16_t b) {
+            return lp.lc[a] != lp.lc[b] ? lp.lc[a] > lp.lc[b] : lp.ef[a] > lp.ef[b]; });
+        ranked += ord.size();
         warm_lists_[il] = std::move(ord);
     }
+    fprintf(stderr, "[fti] warm counts: %s (v%d), %zu of %zu experts ranked\n", path.c_str(), v2 ? 2 : 1, ranked, n_all);
     return true;
 }
 
@@ -1562,6 +1599,7 @@ void expert_cache::warm_counts_save() {
     warm_hdr h{}; memcpy(h.magic, WARM_MAGIC, 8); h.n_layer = (uint32_t) blk_.size(); h.n_expert = (uint32_t) blk_[0].ef.size();
     bool ok = fwrite(&h, sizeof h, 1, f) == 1;
     for (const layer_pool & lp : blk_) ok = ok && fwrite(lp.ef.data(), 4, lp.ef.size(), f) == lp.ef.size();
+    for (const layer_pool & lp : blk_) ok = ok && fwrite(lp.lc.data(), 4, lp.lc.size(), f) == lp.lc.size();
     ok = (fclose(f) == 0) && ok;
     if (ok) rename(tmp.c_str(), warm_path_.c_str()); else unlink(tmp.c_str());
 }
@@ -1866,6 +1904,7 @@ void expert_cache::warm(uint32_t layer, const warm_item * items, uint32_t n, uin
         // displaces a colder resident -- and the VRAM tier then freezes on the
         // prompt's experts. Measured after a 32K prefill: 34% VRAM-served.
         lp.ef[e]  += std::min<uint32_t>(items[i].count, 4);
+        lp.lc[e]   = (uint32_t) std::min<uint64_t>(UINT32_MAX, (uint64_t) lp.lc[e] + std::min<uint32_t>(items[i].count, 4));
         lp.seen[e] = 1;
 
         if (lp.g_slots > 0) {

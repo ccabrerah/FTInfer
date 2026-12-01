@@ -171,9 +171,6 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_SEPARATE_STAGING` | Prefill staging in its own VRAM instead of lent from the expert tier. |
 | `FTI_SWEEP_FILE_ONLY` | The prefill sweep reads every expert from the file, not from the RAM tier. |
 | `FTI_PAGEABLE_ARENA` / `FTI_PREFILL_PAGEABLE` | RAM tier / prefill staging in pageable instead of pinned memory. |
-| `FTI_EVICT=lru\|lfu\|hybrid` | The RAM tier's victim rule (fti-gen's `--evict`; the variable wins, any other value is lru). lfu evicts the expert with the fewest decayed uses (`ef`, halved every 65,536 lookups), so one-off misses and wrong guesses replace each other instead of the hot set; hybrid weighs uses 4x against recency. |
-| `FTI_PF_ADMIT=1` | The prefetch takes a RAM slot only for an expert with more decayed uses than the slot's victim; otherwise it asks the page cache to read the expert ahead (`POSIX_FADV_WILLNEED`, buffered reads only) and evicts nothing. |
-| `FTI_CB_TIER1=1` | Short prompts (the cache-batched path): every VRAM-resident expert of a layer in one tier-term graph, the chunks of `cache_batch_chunk` experts only for the ones uploaded into the scratch. Without it the VRAM-resident experts ride in the chunks, one synchronous graph per 48 experts. Not bit-identical to the chunked sum (another addition order). |
 | `FTI_DIRECT_IO=1` | Expert, prefill and per-layer-embedding reads with O_DIRECT, bypassing the page cache (the default until 2026-11-30). Buffered is the default: RAM the tiers do not hold then caches the experts outside them; with O_DIRECT every miss, and every prompt batch's misses (which the tiers never admit), went to the NVMe again. |
 | `FTI_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
 | `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |

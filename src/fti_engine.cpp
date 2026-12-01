@@ -550,15 +550,6 @@ bool engine::init(const model_index * hot, const model_index * cold,
     ec_cfg.policy = cfg.evict_policy == 1 ? expert_cache::config::evict_policy::lfu
                   : cfg.evict_policy == 2 ? expert_cache::config::evict_policy::hybrid
                                           : expert_cache::config::evict_policy::lru;
-    // FTI_EVICT=lru|lfu|hybrid: the RAM tier's victim rule for the server too (fti-gen's --evict; the variable wins)
-    if (const char * ev = getenv("FTI_EVICT")) {
-        const std::string v(ev);
-        ec_cfg.policy = v == "lfu" ? expert_cache::config::evict_policy::lfu
-                      : v == "hybrid" ? expert_cache::config::evict_policy::hybrid : expert_cache::config::evict_policy::lru;
-    }
-    // FTI_PF_ADMIT=1: a predicted expert takes a RAM slot only when it has more (decayed) uses than the slot's victim;
-    // otherwise its bytes are only hinted to the page cache (no eviction for a guess)
-    ec_cfg.pf_admit = getenv("FTI_PF_ADMIT") != nullptr;
     if (!(cfg.use_gpu && cfg.vram_bytes > 0) || getenv("FTI_SEPARATE_STAGING")) ec_cfg.lend_bytes = 0;
 
     // What still has to fit on the device after the tier has taken its share:
@@ -3248,12 +3239,12 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             };
             term tt, ts;   // tier term, scratch term
 
-            // FTI_CB_TIER1=1: every VRAM-resident expert of the layer in ONE tier term (one graph) before the chunks, which then
-            // carry only the experts that need the scratch. They need no scratch and no fetch, but chunked with the rest they
-            // cost one graph per 48 experts: a short prompt's 200-400 experts per layer were ~300 synchronous graphs a prompt
-            // (0.48 s of its ~1.35 s). The VRAM residency is the one fetch_batch() would report (vram_table: same condition).
-            static const bool cb_tier1 = getenv("FTI_CB_TIER1") != nullptr;
-            if (cb_tier1 && gt.n_slots > 0 && !uniq.empty()) {
+            // Every VRAM-resident expert of the layer in ONE tier term (one graph) before the chunks, which then carry only the
+            // experts that need the scratch. They need no scratch and no fetch, but chunked with the rest they cost one graph
+            // per 48 experts: a short prompt's 200-400 experts per layer were ~300 synchronous graphs a prompt (0.48 s of its
+            // ~1.35 s). The VRAM residency is the one fetch_batch() would report (vram_table: same condition). Not bit-identical
+            // to the chunked sum (another addition order).
+            if (gt.n_slots > 0 && !uniq.empty()) {
                 std::vector<int32_t> vs(hp_.n_expert); std::vector<float> vm(hp_.n_expert);
                 ec_.vram_table(il, vs.data(), vm.data());
                 std::vector<uint32_t> rest, vmem;

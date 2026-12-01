@@ -381,9 +381,9 @@ summaries and a 48K-token document), every answer and vision check passing throu
 | `choose_victim(lp, claim)`: an admission check looks without claiming | a kept victim lost its device-layout flag (NaN logits or a double conversion on promotion); found through `FTI_ADMIT`; replay hash unchanged | adopted (fix) |
 | Patch 43, fused i-quant MoE gate + up + SwiGLU (`GGML_SYCL_MOE_IQ_GLU=1`) | bit-identical (decode logits hash); layer graphs recurrent 459 -> 432 us, attention 617 -> 590 us | adopted |
 | `KMP_BLOCKTIME=1` (was 0) | a lone CPU expert 345 -> 220 us; decode CPU experts 1.9 -> 1.0 ms/token; 10 ms slowed the layer graphs 11% | adopted |
-| `FTI_CB_TIER1=1`: a short prompt's VRAM experts in one graph per layer | short-prompt prefill 155.5 -> 142.5 s, MoE graphs 55.6 -> 39.7 s | kept, opt-in |
-| `FTI_PF_ADMIT=1`: prefetch admission by decayed use count | RAM evictions halved, no net gain | kept, opt-in (drop candidate) |
-| `FTI_EVICT=lfu` | 706 s against lru's 683 | rejected |
+| `FTI_CB_TIER1=1`: a short prompt's VRAM experts in one graph per layer | short-prompt prefill 155.5 -> 142.5 s, MoE graphs 55.6 -> 39.7 s | adopted (engine default since 2026-12-01, no switch) |
+| `FTI_PF_ADMIT=1`: prefetch admission by decayed use count | RAM evictions halved, no net gain | dropped 2026-12-01 (`dropped-features.md`) |
+| `FTI_EVICT=lfu` | 706 s against lru's 683 | rejected; the server switch dropped 2026-12-01 (fti-gen keeps `--evict`) |
 | Page-cache drop of tier-admitted experts (`posix_fadvise DONTNEED`) | 230 vs 200 GB read: the cache emptied on long decodes | rejected |
 | Smaller pinned RAM tier for a bigger page cache (`--ram 6`, `3`) | 719 s / 850 s against 683: the recency-filled tier spreads misses over the whole expert set | rejected |
 | TinyLFU admission with per-layer scratch slots (`FTI_ADMIT`) | 724 / 704 s against 683: exclusive tiers had already removed most decode churn | rejected |

@@ -401,15 +401,6 @@ bool io_engine::init(const std::vector<std::string> & paths, unsigned queue_dept
     return true;
 }
 
-void io_engine::advise_willneed(int shard, uint64_t offset, uint64_t nbytes) const {
-#ifndef _WIN32
-    if (direct_ || shard < 0 || (size_t) shard >= fds_.size()) return;
-    (void) posix_fadvise(fds_[shard], (off_t) offset, (off_t) nbytes, POSIX_FADV_WILLNEED);
-#else
-    (void) shard; (void) offset; (void) nbytes;
-#endif
-}
-
 void io_engine::shutdown() {
     if (!workers_.empty()) {
         { std::lock_guard<std::mutex> lk(mtx_); stop_ = true; }

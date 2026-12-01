@@ -10,8 +10,9 @@ from its numbers instead of measuring it again under another name. All measureme
 160 W unless noted), Ryzen 7 5700, 32 GB DDR4, one PCIe NVMe, Qwen3.8-Flash-Next with exclusive expert tiers
 (`--vram 23 --ram 11` unless noted); the B70 registry (`B70-registry.md`) has the surrounding context.
 
-What stays is listed in `PARAMETERS.md`. Every custom feature that stays is behind a switch, default off, and the
-launcher (`scripts/b70/fti-b70.sh`) turns on the adopted ones.
+What stays is listed in `PARAMETERS.md`. Until 2026-11-30 every custom feature that stayed was behind a switch,
+default off, and the launcher (`scripts/b70/fti-b70.sh`) turned on the adopted ones; since then a clearly better
+behaviour becomes the engine default without a switch (listed at the end, "Custom behaviour still without a switch").
 
 ## Engine switches
 
@@ -179,6 +180,18 @@ launcher (`scripts/b70/fti-b70.sh`) turns on the adopted ones.
 - **Not tried:** the pack written by the graph's last kernel straight into host-visible memory (no copy at all); it
   would move the transfer into that kernel's writes over PCIe, and it changes a ggml backend contract (graph outputs
   in device memory).
+
+### `FTI_PF_ADMIT` and `FTI_EVICT` -- prefetch admission, the server's victim rule (2026-11-30, removed 2026-12-01)
+
+- **What they did:** `FTI_PF_ADMIT=1` let a predicted expert take a RAM-tier slot only when its decayed use count
+  (`ef`) beat the victim's; otherwise the prefetch only asked the page cache to read the expert ahead
+  (`posix_fadvise(POSIX_FADV_WILLNEED)` through `io_engine::advise_willneed`, buffered reads only) and evicted nothing.
+  `FTI_EVICT=lru|lfu|hybrid` gave the server the RAM tier's victim rule that fti-gen sets with `--evict`.
+- **Data** (i-quant Swift IQ3_XXS model, speculation-off 119-request benchmark, exclusive tiers, buffered reads):
+  `FTI_PF_ADMIT` halved RAM evictions with no net gain in wall time; `FTI_EVICT=lfu` 706 s against lru's 683 s.
+- **Why it failed:** with exclusive tiers the decode churn was already small, and the page cache holds what the tiers
+  evict, so a wrongly evicted resident costs a page-cache copy, not an NVMe read.
+- **Revive from:** commit 2cd24c6 (both switches; `choose_victim(lp, claim=false)` stays in the tree for `promote()`).
 
 ## ggml-sycl patches and backend switches
 
@@ -380,6 +393,9 @@ day (below).
 - ggml-sycl patch 02 (flash attention with quantized, non-contiguous K/V): a correctness fix, not a feature.
 - New types and entry points that do nothing until a switch uses them: patches 09, 17, 30, 31 (SOA layouts), 33,
   35 (side queue, device copy). Patch 22's multi-token kernels run only under the switches of patches 05, 07, 08.
+- The short-prompt (cache-batched) path computes a layer's VRAM-resident experts in one graph before the scratch
+  chunks (was `FTI_CB_TIER1=1`, default since 2026-12-01: short-prompt prefill 155.5 -> 142.5 s; not bit-identical to
+  the chunked sum, another addition order).
 - Server features behind command-line flags (`--timeshare`, `--prefix-cache`, `--lookup-drafts`, `--mtp`).
 - The fork's engine diff against upstream still has always-on changes from before the fence rule (instrumentation,
   some decode-graph shapes, QSA selection fixes already offered upstream); they are reviewed one by one during the

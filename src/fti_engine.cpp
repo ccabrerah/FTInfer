@@ -3248,6 +3248,58 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             };
             term tt, ts;   // tier term, scratch term
 
+            // FTI_CB_TIER1=1: every VRAM-resident expert of the layer in ONE tier term (one graph) before the chunks, which then
+            // carry only the experts that need the scratch. They need no scratch and no fetch, but chunked with the rest they
+            // cost one graph per 48 experts: a short prompt's 200-400 experts per layer were ~300 synchronous graphs a prompt
+            // (0.48 s of its ~1.35 s). The VRAM residency is the one fetch_batch() would report (vram_table: same condition).
+            static const bool cb_tier1 = getenv("FTI_CB_TIER1") != nullptr;
+            if (cb_tier1 && gt.n_slots > 0 && !uniq.empty()) {
+                std::vector<int32_t> vs(hp_.n_expert); std::vector<float> vm(hp_.n_expert);
+                ec_.vram_table(il, vs.data(), vm.data());
+                std::vector<uint32_t> rest, vmem;
+                for (uint32_t e : uniq) (vm[e] > 0.0f ? vmem : rest).push_back(e);
+                if (!vmem.empty()) {
+                    const auto tmc0 = std::chrono::steady_clock::now();
+                    std::vector<std::vector<std::pair<int32_t, float>>> lst((size_t) T);
+                    int width = 0;
+                    for (int64_t t = 0; t < T; t++) {
+                        for (int64_t j = 0; j < U; j++) {
+                            const int32_t e = sel_[t * U + j];
+                            if (e >= 0 && e < (int32_t) hp_.n_expert && vm[e] > 0.0f) lst[t].push_back({vs[e], wgt_[t * U + j]});
+                        }
+                        width = std::max<int>(width, (int) lst[t].size());
+                    }
+                    if (width > 0) {
+                        std::vector<int32_t> ids((size_t) width * T, 0); std::vector<float> wv((size_t) width * T, 0.0f);
+                        for (int64_t t = 0; t < T; t++) {
+                            int j = 0;
+                            for (const auto & sw : lst[t]) { ids[t * width + j] = sw.first; wv[t * width + j] = sw.second; j++; }
+                            // pad with distinct resident experts this token does not use, weight 0 (the gather wants distinct ids)
+                            for (size_t m = 0; m < vmem.size() && j < width; m++) {
+                                const int32_t sl = vs[vmem[m]];
+                                bool used = false;
+                                for (const auto & sw : lst[t]) if (sw.first == sl) { used = true; break; }
+                                if (used) continue;
+                                ids[t * width + j] = sl; j++;
+                            }
+                        }
+                        ggml_context * c; ggml_cgraph * g; new_ctx(&c, &g);
+                        ggml_tensor * tid = ggml_new_tensor_2d(c, GGML_TYPE_I32, width, T);   ggml_set_input(tid);
+                        ggml_tensor * tw  = ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, width, T); ggml_set_input(tw);
+                        ggml_tensor * acc = ggml_add(c, v2(c, t_pg_), moe_id_graph(c, gt, tid, tw, t_cur_, n_embd, hp_.n_ff_exp, width, T));
+                        ggml_build_forward_expand(g, ggml_cpy(c, acc, v2(c, t_pg_)));
+                        if (!ggml_gallocr_alloc_graph(galloc_gpu_, g)) { fprintf(stderr, "[fti] galloc failed\n"); abort(); }
+                        ggml_backend_tensor_set(tid, ids.data(), 0, ids.size() * 4);
+                        ggml_backend_tensor_set(tw, wv.data(), 0, wv.size() * 4);
+                        if (ggml_backend_graph_compute(w_.backend(), g) != GGML_STATUS_SUCCESS) { fprintf(stderr, "[fti] compute failed\n"); abort(); }
+                        ggml_free(c);
+                    }
+                    const double dmc = std::chrono::duration<double>(std::chrono::steady_clock::now() - tmc0).count();
+                    t_pb_mcompute += dmc; t_moe_gpu += dmc; n_exp_gpu += vmem.size();
+                }
+                uniq.swap(rest);
+            }
+
             for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk) {
                 const uint32_t n = (uint32_t) std::min<size_t>(chunk, uniq.size() - c0);
                 const auto ti = std::chrono::steady_clock::now();

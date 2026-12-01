@@ -52,7 +52,7 @@ commit.
 | `--mtp-drafts N` | 1 | 1 | Most head drafts per step (1-3). |
 | `--lookup-drafts N` | 0 (off) | | With `--mtp`: prompt-lookup drafts (0-3) when the reply copies its context; each draft beyond `--mtp-drafts` adds a ~76 MB rollback snapshot. |
 | `--spec-ahead N` | 1 | | Layers ahead the expert predictor looks (1 or 2). |
-| `--spec-depth N` | 10 | | Predicted experts prefetched per layer (0 disables prefetch). |
+| `--spec-depth N` | 0 (off) | | Predicted experts prefetched per layer (the next-layer predictor: its router matvec and top-k in every decode layer graph). Off since 2026-12-01: on the Swift IQ3_XXS model decode was 3-5% faster without it, and its reads did not lower the decode I/O wait. |
 | `--spec-depth2 N` | 4 | | Prefetch depth for the L+2 prediction (with `--spec-ahead 2`). |
 | `--spec-margin F` | 0 (off) | | Skip a predicted read whose router-logit margin from the routing cut-off is below F. |
 | `--spec-gate-inflight N` | 0 (always) | | Apply `--spec-margin` only while at least N speculative reads are in flight. |

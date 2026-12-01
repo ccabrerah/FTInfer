@@ -1394,7 +1394,7 @@ int main(int argc, char ** argv) {
         if (a == "--reserve" && i + 1 < argc) { cfg.vram_reserve = (size_t) atof(next()) * (1ull << 20); continue; }
         if (a == "--predictor" && i + 1 < argc) { cfg.predictor_path = next(); continue; }
         if (a == "--spec-depth" && i + 1 < argc) { cfg.speculate_depth = (uint32_t) atoi(argv[++i]);
-            if (cfg.speculate_depth == 0) cfg.speculate = false; continue; }
+            cfg.speculate = cfg.speculate_depth > 0; continue; }
         if (a == "--spec-ahead" && i + 1 < argc) { cfg.speculate_ahead = (uint32_t) atoi(argv[++i]); continue; }
         if (a == "--spec-depth2" && i + 1 < argc) { cfg.speculate_depth2 = (uint32_t) atoi(argv[++i]); continue; }
         if (a == "--spec-margin" && i + 1 < argc) { cfg.spec_margin = (float) atof(next()); continue; }

@@ -69,7 +69,10 @@ struct engine_config {
     bool      reuse_graphs = true;   // replay the position-independent layer graphs
     bool      io_threads = true;
     unsigned  io_workers = 16;
-    bool      speculate = true;     // prefetch the next layer's predicted experts
+    // Prefetch the next layer's predicted experts (--spec-depth N). Off by default since 2026-12-01: on the i-quant
+    // Swift model its router matvec + top-k cost ~28 us a layer and its reads did not lower the decode I/O wait
+    // (3.1 ms/token either way); decode +3-5% without it.
+    bool      speculate = false;
     // How many of the predicted top-k to actually fetch (clamped to
     // n_expert_used). Measured on a replayed fixed sequence: depth 0 -> 11.6
     // tok/s / 85.2% hit, depth 8 -> 12.1 / 92.8%, depth 10 -> 12.4 / 94.7%.

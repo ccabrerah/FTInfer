@@ -79,6 +79,6 @@ In the tree, measured, and slower than the defaults on this card. Left for exper
 
 | Setting | Why not |
 |---|---|
-| `--mtp-drafts 2` or `3` | More draft tokens per step. Each extra verified position costs ~10 ms (mostly its expert reads), more than the accepted drafts give back: 2 drafts measured 2-7% slower than 1. |
+| `--mtp-drafts 1` or `3` | Draft tokens per step at most (the launcher sets 2; the server's cost model, `FTI_DRAFT_COST`, decides per step). An extra verified position costs ~5.5-7 ms; 2 measured 11% faster decode than 1 on the benchmark, 3 no better than 2. |
 | `FTI_MTP_MIN_P2=F` | With `--mtp-drafts >= 2`: draft the 2nd/3rd token only while the head's probability is at least F. Cuts the losses above, does not turn them into a gain. |
 | `FTI_MTP_SHARED_CHAIN=0` | Chained drafts (2nd/3rd) attend over the trunk's selected cells by default; `0` makes them attend densely (slower at long context). Only matters with `--mtp-drafts >= 2`. |

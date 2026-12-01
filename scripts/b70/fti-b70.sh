@@ -51,13 +51,13 @@ export GGML_SYCL_MMID_SOA_T=${GGML_SYCL_MMID_SOA_T:-1} GGML_SYCL_FUSE_MULTI_MMV_
 export GGML_SYCL_MOE_IQ_GLU=${GGML_SYCL_MOE_IQ_GLU:-1}                                                                       # i-quant expert gate + up + swiglu as one kernel (patch 43, bit-identical at one token): layer graphs -5% on an IQ2/IQ3 gate/up model
 export GGML_SYCL_MMID_SCHED=${GGML_SYCL_MMID_SCHED:-3}                                                # long prompts: the grouped dequant-GEMM also for wide expert slices (> 64 rows; upstream's per-expert GEMM loop otherwise): 12K prefill MoE -14%
 # The MTP draft head (docs/B70-config.md, "MTP"): FTI_B70_MTP = the head (its experts in Q2_0, all on the device),
-# FTI_B70_DRAFT_VOCAB = the token ids it may draft (optional). One draft per step, no layer-0 prefetch pass, and the
-# expert tier one GB smaller for the head.
+# FTI_B70_DRAFT_VOCAB = the token ids it may draft (optional). Up to two drafts a step (the server's cost model picks
+# one or two), no layer-0 prefetch pass, and the expert tier one GB smaller for the head.
 MTP=()
 if [ -n "${FTI_B70_MTP:-}" ]; then
   export FTI_MTP_EXPERTS_VRAM=1 FTI_NO_SPEC_L0=1
   [ -n "${FTI_B70_DRAFT_VOCAB:-}" ] && export FTI_MTP_DRAFT_VOCAB=$FTI_B70_DRAFT_VOCAB
-  MTP=(--vram 24 --mtp "$FTI_B70_MTP" --mtp-drafts 1)
+  MTP=(--vram 24 --mtp "$FTI_B70_MTP" --mtp-drafts 2)
 fi
 exec "$HERE/build/fti-server" "$HEAD" \
     --ctx 131072 --kv q8_0 --vram 25 --ram 13 --batch 16384 --prefill-chunk 6144 --reserve 2048 --prefix-cache 3 \

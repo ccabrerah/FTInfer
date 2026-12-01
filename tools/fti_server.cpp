@@ -2234,7 +2234,7 @@ int main(int argc, char ** argv) {
         // and it are accepted beats what the extra position costs the step (~0.4 of
         // a single-token step, measured). Capped by --mtp-drafts.
         static float acc_at[engine::MTP_MAX_DRAFTS] = { 0.85f, 0.80f, 0.75f };
-        static const float draft_cost = getenv("FTI_DRAFT_COST") ? (float) atof(getenv("FTI_DRAFT_COST")) : 0.7f;   // measured: a position costs ~0.6 of a single-token step, more as the queue deepens
+        static const float draft_cost = getenv("FTI_DRAFT_COST") ? (float) atof(getenv("FTI_DRAFT_COST")) : 0.3f;   // measured on the Swift model (2026-12): an extra position ~0.25-0.3 of a step's layers once the 3-4 position glue fused; 0.7 kept a second draft out
         // Confidence gate (Strata's rule): a draft enters the step only while the head gives it at least min_p
         // (its own softmax at temperature 1); the step then takes up to --mtp-drafts. 0 = the cost model above.
         static const float min_p = getenv("FTI_MTP_MIN_P") ? (float) atof(getenv("FTI_MTP_MIN_P")) : 0.0f;

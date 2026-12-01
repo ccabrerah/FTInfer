@@ -449,6 +449,10 @@ private:
         ggml_context * ctx = nullptr;
         ggml_cgraph  * gf  = nullptr;
         ggml_gallocr_t ga  = nullptr;
+        bool     shared_ga = false;   // ga is gA_arena_[T] (FTI_GRAPH_ARENA): not this graph's to free
+        uint32_t arena_gen = 0;       // the arena's generation its addresses were planned in
+        std::vector<ggml_tensor *> owned;   // the tensors the arena gave memory (cleared before a re-plan: the allocator
+                                            // only assigns tensors whose data is still null)
     };
     std::vector<layer_graph> gA_;
     // FTI_SPLIT_MOE (on; =0 off): a decode layer's VRAM-resident routed experts in a second graph (A2) after the layer graph
@@ -468,7 +472,14 @@ private:
     size_t gA_stash_bytes_ = 0, gA_stash_budget_ = 0;   // their compute buffers; FTI_GRAPH_STASH_MB (default 256)
     bool   gA_stash_full_logged_ = false;
     void free_graph_stash();
-    static size_t graph_bytes(const layer_graph & g) { return g.ga ? ggml_gallocr_get_buffer_size(g.ga, 0) : 0; }
+    static size_t graph_bytes(const layer_graph & g) { return g.ga && !g.shared_ga ? ggml_gallocr_get_buffer_size(g.ga, 0) : 0; }
+    // FTI_GRAPH_ARENA (default on): the cached decode layer graphs of one T share one compute buffer. Layers run one after
+    // another on the in-order queue and read nothing of each other's but persistent tensors, so one arena the size of the
+    // largest graph replaces a buffer per layer (48 x 6-9 MB per T) and every T's graphs stay cached. An arena that grows
+    // bumps its generation: graphs planned in an older one re-plan before their next replay.
+    std::vector<ggml_gallocr_t> gA_arena_;
+    std::vector<uint32_t>       gA_arena_gen_;
+    bool arena_alloc(layer_graph & lg, size_t T);   // plan lg.gf in arena T (synchronizes first: a growth frees the old buffer)
 
     // Decode-time sparse attention state; see graph_builder::sparse_attn_decode.
     // Per attention layer a cache of pooled block keys; shared static tables,

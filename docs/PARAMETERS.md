@@ -141,7 +141,7 @@ Extra arguments are appended to the server's command line (later values win).
 
 | Variable | Default | What it does |
 |---|---|---|
-| `FTI_DRAFT_COST` | 0.7 | Cost of one extra verify position relative to a one-token step, in the draft-length model. |
+| `FTI_DRAFT_COST` | 0.3 | Cost of one extra verify position relative to a one-token step, in the draft-length model (0.7 before the 3-4 position glue fused: a second draft never paid). |
 | `FTI_MTP_MIN_P` | 0 (off) | Confidence gate: draft only while the head's own probability is at least this. |
 | `FTI_MTP_MIN_P2` | 0 (off) | With `--mtp-drafts >= 2`: a 2nd/3rd draft only while the head's probability is at least this (the first draft keeps `FTI_MTP_MIN_P`). Not recommended: 2 drafts are slower than 1 on the B70 ([`RUNNING.md`](RUNNING.md)). |
 | `FTI_MTP_ARGMAX_DRAFT` | off | At temperature > 0, draft the head's argmax instead of sampling it (A/B). |
@@ -176,7 +176,8 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_PLE_WILLNEED=0` | Long prompts: no page hints for the PLE rows before the host gathers them. By default every page of the prompt's PLE rows (16 a token, scattered over the 28.8 GB table) is hinted with `POSIX_FADV_WILLNEED` from 8 threads first, so the kernel reads them at the device's queue depth instead of one synchronous fault per row: a 12,288-token prompt's PLE gather 5.0-6.5 -> 1.35 s, prefill 29-31 -> 26-27 s. |
 | `FTI_CBATCH_KV=N` | Override the cache-batched prompt path's tokens x context cap (0 disables the rule). |
 | `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
-| `FTI_GRAPH_STASH` / `FTI_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB). |
+| `FTI_GRAPH_STASH` / `FTI_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB; graphs in a shared arena count nothing). |
+| `FTI_GRAPH_ARENA=0` | The cached decode layer graphs each keep their own compute buffer (48 x 6-9 MB per step width) instead of sharing one per width (default: shared; bit-identical). |
 
 ### Decode and prefill graph (A/B against older paths)
 

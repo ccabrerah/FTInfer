@@ -12,6 +12,7 @@
 #include <numeric>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -34,7 +35,7 @@ engine::~engine() {
         ggml_free(moe_ctx_);
     }
     for (auto & lg : gA_) {
-        if (lg.ga)  ggml_gallocr_free(lg.ga);
+        if (lg.ga && !lg.shared_ga) ggml_gallocr_free(lg.ga);
         if (lg.ctx) ggml_free(lg.ctx);
     }
     for (auto & per_t : gA2_)
@@ -48,6 +49,7 @@ engine::~engine() {
         if (mg.ga)  ggml_gallocr_free(mg.ga);
         if (mg.ctx) ggml_free(mg.ctx);
     }
+    for (ggml_gallocr_t a : gA_arena_) if (a) ggml_gallocr_free(a);   // after every graph planned in them
     if (galloc_gpu_) ggml_gallocr_free(galloc_gpu_);
     if (galloc_cpu_) ggml_gallocr_free(galloc_cpu_);
     if (galloc_moe_) ggml_gallocr_free(galloc_moe_);
@@ -678,6 +680,8 @@ bool engine::init(const model_index * hot, const model_index * cold,
     gA_bucket_.assign(hp_.n_layer, -1);
     if (getenv("FTI_GRAPH_STASH")) gA_stash_.assign(2 + MTP_MAX_DRAFTS, std::vector<stashed_graph>(hp_.n_layer));
     gA_stash_budget_ = (size_t) (getenv("FTI_GRAPH_STASH_MB") ? atol(getenv("FTI_GRAPH_STASH_MB")) : 256) << 20;
+    gA_arena_.assign(2 + MTP_MAX_DRAFTS, nullptr);
+    gA_arena_gen_.assign(2 + MTP_MAX_DRAFTS, 0);
     gM_.assign(hp_.n_layer, moe_graph{});
     if (getenv("FTI_VRAM_AUDIT")) {
         // Every device buffer the engine holds at the end of init, and what the
@@ -1501,7 +1505,7 @@ bool engine::load_draft_vocab(const char * path, std::string & err) {
 void engine::free_graph_stash() {
     for (auto & per_t : gA_stash_)
         for (auto & s : per_t) {
-            if (s.g.ga)  ggml_gallocr_free(s.g.ga);
+            if (s.g.ga && !s.g.shared_ga) ggml_gallocr_free(s.g.ga);
             if (s.g.ctx) ggml_free(s.g.ctx);
             s = stashed_graph{};
         }
@@ -1628,11 +1632,41 @@ void engine::prefill_leave() {
     sync_tier_epoch();
 }
 
+bool engine::arena_alloc(layer_graph & lg, size_t T) {
+    if (T >= gA_arena_.size()) return false;
+    if (!gA_arena_[T]) gA_arena_[T] = ggml_gallocr_new(w_.buft());
+    if (!gA_arena_[T]) return false;
+    // A plan that needs more than the arena holds reallocates it, freeing the buffer the queued graphs still use.
+    ggml_backend_synchronize(w_.backend());
+    ggml_cgraph * gf = lg.gf;
+    if (lg.owned.empty()) {   // first plan: what has no memory yet is the arena's (persistent tensors and weights have theirs)
+        for (int i = 0; i < gf->n_leafs; i++) if (!gf->leafs[i]->data && !gf->leafs[i]->view_src) lg.owned.push_back(gf->leafs[i]);
+        for (int i = 0; i < gf->n_nodes; i++) if (!gf->nodes[i]->data && !gf->nodes[i]->view_src) lg.owned.push_back(gf->nodes[i]);
+    } else {   // a re-plan: forget the addresses of the last one, and of the views over them
+        const std::unordered_set<const ggml_tensor *> own(lg.owned.begin(), lg.owned.end());
+        for (ggml_tensor * t : lg.owned) { t->data = nullptr; t->buffer = nullptr; }
+        auto reset_view = [&](ggml_tensor * t) { if (t->view_src && own.count(t->view_src)) { t->data = nullptr; t->buffer = nullptr; } };
+        for (int i = 0; i < gf->n_leafs; i++) reset_view(gf->leafs[i]);
+        for (int i = 0; i < gf->n_nodes; i++) reset_view(gf->nodes[i]);
+    }
+    const size_t before = ggml_gallocr_get_buffer_size(gA_arena_[T], 0);
+    // Plan THIS graph: ggml_gallocr_alloc_graph alone re-plans only when the node / leaf counts or sizes differ from the
+    // last graph planned in the allocator and otherwise applies that graph's offsets by node index -- another layer's.
+    if (!ggml_gallocr_reserve(gA_arena_[T], gf)) return false;
+    if (!ggml_gallocr_alloc_graph(gA_arena_[T], gf)) return false;
+    if (ggml_gallocr_get_buffer_size(gA_arena_[T], 0) != before) gA_arena_gen_[T]++;   // every other plan in it is stale
+    lg.ga = gA_arena_[T];
+    lg.arena_gen = gA_arena_gen_[T];
+    static uint64_t uid = 1ull << 62;   // a new plan is a new graph to any backend cache keyed on the uid
+    lg.gf->uid = ++uid;
+    return true;
+}
+
 void engine::sync_tier_epoch() {
     if (ec_.tier_epoch() == tier_epoch_seen_) return;
     // The dynamic tier moved: every replayed graph that folds an expert
     // matmul over it holds stale pointers. Rebuild them all next token.
-    for (auto & lg : gA_) { if (lg.ga) ggml_gallocr_free(lg.ga); if (lg.ctx) ggml_free(lg.ctx); lg = layer_graph{}; }
+    for (auto & lg : gA_) { if (lg.ga && !lg.shared_ga) ggml_gallocr_free(lg.ga); if (lg.ctx) ggml_free(lg.ctx); lg = layer_graph{}; }
     for (auto & per_t : gA2_) for (auto & lg : per_t) { if (lg.ga) ggml_gallocr_free(lg.ga); if (lg.ctx) ggml_free(lg.ctx); lg = layer_graph{}; }
     free_graph_stash();   // parked graphs hold the same stale pointers
     for (auto & mg : gM_) { if (mg.ga) ggml_gallocr_free(mg.ga); if (mg.ctx) ggml_free(mg.ctx); mg = moe_graph{}; }
@@ -2425,7 +2459,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             if (gA_[il].gf && told >= 1 && told < gA_stash_.size()) {
                 stashed_graph & s = gA_stash_[told][il];
                 if (s.g.gf) gA_stash_bytes_ -= graph_bytes(s.g);
-                if (s.g.ga)  ggml_gallocr_free(s.g.ga);
+                if (s.g.ga && !s.g.shared_ga) ggml_gallocr_free(s.g.ga);
                 if (s.g.ctx) ggml_free(s.g.ctx);
                 s = stashed_graph{};
                 const size_t sz = graph_bytes(gA_[il]);
@@ -2441,7 +2475,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             }
             if (T >= 1 && (size_t) T < gA_stash_.size() && gA_stash_[T][il].g.gf) {
                 stashed_graph & r = gA_stash_[T][il];
-                if (gA_[il].ga)  ggml_gallocr_free(gA_[il].ga);   // a graph the budget did not park
+                if (gA_[il].ga && !gA_[il].shared_ga) ggml_gallocr_free(gA_[il].ga);   // a graph the budget did not park
                 if (gA_[il].ctx) ggml_free(gA_[il].ctx);
                 gA_stash_bytes_ -= graph_bytes(r.g);
                 gA_[il] = r.g; gA_bucket_[il] = r.bucket; gA_pack_[il] = r.pack; gA_T_[il] = (uint8_t) T;
@@ -2449,7 +2483,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             }
         }
         if (replayable && gA_[il].gf && (((hp_.is_attn_layer(il) || spec_attn_next) && gA_bucket_[il] != qd_.n_bucket) || gA_T_[il] != (uint8_t) T)) {
-            if (gA_[il].ga)  ggml_gallocr_free(gA_[il].ga);
+            if (gA_[il].ga && !gA_[il].shared_ga) ggml_gallocr_free(gA_[il].ga);
             if (gA_[il].ctx) ggml_free(gA_[il].ctx);
             gA_[il] = layer_graph{};
         }
@@ -2468,7 +2502,12 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             // cached graph (22 us a layer); once is enough. The CUDA backend then
             // compares every node's properties on every replay (44-91 us a layer)
             // unless the graph carries the uid it recorded: it does, set when cached.
-            if (!gA_[il].allocated) {
+            if (gA_[il].shared_ga) {
+                if (!gA_[il].allocated || gA_[il].arena_gen != gA_arena_gen_[gA_T_[il]]) {
+                    if (!arena_alloc(gA_[il], gA_T_[il])) { err = "replay alloc failed"; return false; }
+                    gA_[il].allocated = true;
+                }
+            } else if (!gA_[il].allocated) {
                 if (!ggml_gallocr_alloc_graph(gA_[il].ga, gA_[il].gf)) { err = "replay alloc failed"; return false; }
                 gA_[il].allocated = true;
             }
@@ -2700,12 +2739,33 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             }
             bool cached = false;
             if (replayable) {
-                // Keep the context alive and give the graph its own allocator, so
-                // the addresses it was built against do not move next token. If
-                // the device cannot spare the buffer, fall back to the shared
-                // allocator rather than failing: replay is an optimisation.
-                ggml_gallocr_t ga = ggml_gallocr_new(w_.buft());
-                if (ga && ggml_gallocr_alloc_graph(ga, g)) {
+                // Keep the context alive and plan the graph in its T's arena (or, with
+                // FTI_GRAPH_ARENA=0, its own allocator), so the addresses it was built
+                // against do not move next token. If the device cannot spare the buffer,
+                // fall back to the shared allocator rather than failing: replay is an
+                // optimisation.
+                static const bool arena_on = !getenv("FTI_GRAPH_ARENA") || atoi(getenv("FTI_GRAPH_ARENA")) != 0;
+                if (arena_on && (size_t) T < gA_arena_.size()) {
+                    layer_graph lg; lg.ctx = c; lg.gf = g; lg.shared_ga = true;
+                    if (arena_alloc(lg, (size_t) T)) {
+                        lg.allocated = true;
+                        gA_[il] = lg;
+                        gA_bucket_[il] = qd_.n_bucket; gA_T_[il] = (uint8_t) T; gA_pack_[il] = pack_ok;
+                        cached = true;
+                        if (ggml_backend_graph_compute(w_.backend(), g) != GGML_STATUS_SUCCESS) {
+                            err = "compute failed"; return false;
+                        }
+                    } else {   // the per-graph path below assigns only tensors without an address: drop the arena's
+                        for (ggml_tensor * t : lg.owned) { t->data = nullptr; t->buffer = nullptr; }
+                        for (int i = 0; i < ggml_graph_n_nodes(g); i++) {
+                            ggml_tensor * t = ggml_graph_node(g, i);
+                            if (t->view_src && std::find(lg.owned.begin(), lg.owned.end(), t->view_src) != lg.owned.end()) { t->data = nullptr; t->buffer = nullptr; }
+                        }
+                    }
+                }
+                ggml_gallocr_t ga = cached ? nullptr : ggml_gallocr_new(w_.buft());
+                if (cached) {
+                } else if (ga && ggml_gallocr_alloc_graph(ga, g)) {
                     gA_[il].ctx = c; gA_[il].gf = g; gA_[il].ga = ga;
                     // A nonzero uid unique to this build: the CUDA backend skips its
                     // per-replay property walk while it sees the same uid, and a rebuilt

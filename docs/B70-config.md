@@ -44,9 +44,11 @@ every emitted token is the trunk's). `scripts/b70/fti-b70.sh` turns it on when `
   those rows of `output.weight` only. 74,557 ids (English and code, every token with a non-ASCII Latin character,
   the ASCII tokens below id 60,000) halve the head's cost; Spanish keeps ~66% acceptance (78% with the full
   vocabulary, ~46% with English/code only).
-- **One draft** per step: a step's layer graphs cost ~1.45x a one-token step's at T=2; a longer window changes T
-  from step to step, and keeping a graph per T costs device memory the expert tier needs (`FTI_GRAPH_STASH_MB`,
-  `FTI_MTP_MIN_P` for the confidence gate, are the knobs for trying it).
+- **Up to two drafts** per step (`--mtp-drafts 2`): the server drafts the second while the running acceptance pays
+  for an extra position at `FTI_DRAFT_COST` (0.3 of a step, measured). An extra position costs ~5.5-7 ms of layer
+  graphs (each position's own experts are half of it). The steps' widths vary; the layer graphs of every width stay
+  cached in one shared buffer per width (`FTI_GRAPH_ARENA`). Benchmark: decode 21.7 -> 19.2 ms/token against one
+  draft, 498 -> 466 s. Three drafts are not better (the third draft's acceptance is too low).
 - **No layer-0 prefetch pass** (`FTI_NO_SPEC_L0=1`): with drafts it costs ~1 ms per step and its speculative reads
   crowd the drive.
 - **`--vram 24`**: the head takes the GB. At the limit (an image plus a 126K-token document, the 89K needle) ~0.45 GB

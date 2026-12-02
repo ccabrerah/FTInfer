@@ -23,6 +23,7 @@
 
 #include "ggml-backend.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -64,6 +65,28 @@ public:
     // The first host staging buffer, idle between prefills: a page-aligned, pinned
     // bounce area other readers may borrow while no prefill runs.
     uint8_t * host_scratch(size_t & bytes) const { bytes = hb_[0].p ? stage_bytes_ : 0; return hb_[0].p; }
+    // The same, for a borrower that writes it (the cache-batched prompt path's bounce): waits out a read landing in it,
+    // cancels one queued for it and forgets the layer it held. Without this, the wrap-around read of layer 0 at the end
+    // of a streamed prefill could stay tagged as staged after a short prompt overwrote it, and the next long prompt's
+    // layer 0 would compute on the bounce's bytes.
+    uint8_t * borrow_scratch(size_t & bytes);
+
+    // Layer-ahead reads for the cache-batched prompt path (FTI_CB_AHEAD): the listed experts of `layer` read from the
+    // file on the reader thread, into region layer % 2 of the second host staging (borrowed like the first), at most
+    // ahead_capacity(layer) of them. Started at the beginning of the layer before, so the disk keeps streaming through
+    // the dense work, the routing and the GPU's last chunk. The region of `layer` must no longer be read from (its
+    // previous layer's uploads done). False if there is no second staging.
+    bool     ahead_start(uint32_t layer, const std::vector<uint32_t> & experts);
+    // Where each expert of `layer`'s ahead read lands (idx[e] = its place, or -1), without waiting; false if none.
+    bool     ahead_list(uint32_t layer, std::vector<int32_t> & idx) const;
+    // Waits for `layer`'s ahead read; false if none was started for it or it failed.
+    bool     ahead_wait(uint32_t layer);
+    // Part `part` of the expert at place k of `layer`'s ahead read (valid once ahead_wait returned true).
+    const uint8_t * ahead_part(uint32_t layer, int32_t k, expert_part part) const;
+    // End of a batch: waits for a running ahead read, drops a queued one, forgets both regions.
+    void     ahead_finish();
+    double   t_ahead_wait = 0;      // caller-visible wait for ahead reads
+    uint64_t bytes_ahead = 0;       // expert bytes the ahead reads asked for
     // The device staging is allocated on the first load_layer() after init or
     // release_device(), and release_device() frees it: it only needs to exist
     // while a prefill runs, and the expert VRAM tier has the memory otherwise.
@@ -148,6 +171,24 @@ private:
     resident_source res_src_;
     vram_source     vram_src_;
     bool copy_from_vram(const hbuf & b, std::string & err);
+
+    struct ahead_region {
+        int32_t               layer = -1;
+        bool                  queued = false, ready = false, failed = false;
+        std::vector<uint32_t> experts;                       // place k -> expert
+        std::vector<int32_t>  idx;                           // expert -> place k, or -1
+        std::vector<uint32_t> pad;                           // [k * EXPERT_NPARTS + q]: payload offset in its aligned read
+        size_t                slot = 0;                      // bytes per place
+        size_t                qoff[EXPERT_NPARTS] = {0, 0, 0};
+        uint8_t *             base = nullptr;
+        double                t_read = 0;                    // FTI_CB_AHEAD_TRACE
+        std::chrono::steady_clock::time_point t_done{};
+    };
+    ahead_region ar_[2];
+    std::vector<int> ahead_q_;      // regions queued for the reader, in order
+    int          ahead_running_ = -1;
+    bool read_ahead(ahead_region & r);   // reader thread
+    void wait_buffer_idle_locked(std::unique_lock<std::mutex> & lk, int buf);   // no regular read landing in / queued for it
 
     const model_index * mi_ = nullptr;
     io_engine           io_;

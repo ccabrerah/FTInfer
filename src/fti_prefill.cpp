@@ -290,8 +290,24 @@ void prefill_streamer::reader_loop() {
         int32_t layer; int t;
         {
             std::unique_lock<std::mutex> lk(m_);
-            cv_.wait(lk, [&] { return stop_ || want_layer_ >= 0; });
+            cv_.wait(lk, [&] { return stop_ || want_layer_ >= 0 || !ahead_q_.empty(); });
             if (stop_) return;
+            if (want_layer_ < 0) {   // an ahead read (FTI_CB_AHEAD)
+                const int r = ahead_q_.front();
+                ahead_q_.erase(ahead_q_.begin());
+                ahead_running_ = r;
+                ar_[r].queued = false;
+                lk.unlock();
+                const auto ta0 = std::chrono::steady_clock::now();
+                const bool ok = read_ahead(ar_[r]);
+                ar_[r].t_done = std::chrono::steady_clock::now();
+                ar_[r].t_read = std::chrono::duration<double>(ar_[r].t_done - ta0).count();
+                lk.lock();
+                ar_[r].ready = ok; ar_[r].failed = !ok;
+                ahead_running_ = -1;
+                cv_.notify_all();
+                continue;
+            }
             layer = want_layer_; t = want_buf_;
             want_layer_ = -1;
             reading_ = true;
@@ -315,6 +331,137 @@ void prefill_streamer::reader_loop() {
         }
         cv_.notify_all();
     }
+}
+
+void prefill_streamer::wait_buffer_idle_locked(std::unique_lock<std::mutex> & lk, int buf) {
+    if (want_layer_ >= 0 && want_buf_ == buf) { hb_[buf].layer = -1; want_layer_ = -1; }   // queued, unstarted: cancel
+    cv_.wait(lk, [&] { return !(reading_ && want_buf_ == buf); });                         // landing: wait it out
+}
+
+uint8_t * prefill_streamer::borrow_scratch(size_t & bytes) {
+    bytes = hb_[0].p ? stage_bytes_ : 0;
+    if (!hb_[0].p) return nullptr;
+    std::unique_lock<std::mutex> lk(m_);
+    if (hb_[0].layer >= 0 || (want_layer_ >= 0 && want_buf_ == 0) || (reading_ && want_buf_ == 0)) {
+        wait_buffer_idle_locked(lk, 0);
+        hb_[0].layer = -1; hb_[0].ready = false; hb_[0].failed = false;
+        hb_[0].vres.clear(); hb_[0].in_vram.clear(); hb_[0].residents.clear();
+    }
+    return hb_[0].p;
+}
+
+bool prefill_streamer::ahead_start(uint32_t layer, const std::vector<uint32_t> & experts) {
+    if (!overlap_ || !hb_[1].p || experts.empty()) return false;
+    const uint32_t n_expert = mi_->hp().n_expert;
+    std::unique_lock<std::mutex> lk(m_);
+    if (stop_) return false;
+    // the second staging is ours for the batch: no regular read in it, and it no longer holds a layer
+    if (hb_[1].layer >= 0 || (want_layer_ >= 0 && want_buf_ == 1) || (reading_ && want_buf_ == 1)) {
+        wait_buffer_idle_locked(lk, 1);
+        hb_[1].layer = -1; hb_[1].ready = false; hb_[1].failed = false;
+        hb_[1].vres.clear(); hb_[1].in_vram.clear(); hb_[1].residents.clear();
+    }
+    const int ri = (int) (layer % 2);
+    ahead_region & r = ar_[ri];
+    // a read still landing in this region (its layer never waited for) finishes first; a queued one is dropped
+    if (r.queued) { ahead_q_.erase(std::remove(ahead_q_.begin(), ahead_q_.end(), ri), ahead_q_.end()); r.queued = false; }
+    cv_.wait(lk, [&] { return ahead_running_ != ri; });
+    const size_t region = (stage_bytes_ / 2) & ~(size_t) (FTI_DIO_PAGE - 1);
+    r.base = hb_[1].p + (size_t) ri * region;
+    r.slot = 0;
+    for (int q = 0; q < EXPERT_NPARTS; q++) {
+        const byte_range r0 = mi_->expert_range(layer, 0, (expert_part) q);
+        if (!r0.valid()) return false;
+        r.qoff[q] = r.slot;
+        // any payload offset: the aligned read covers at most one alignment unit before it and the rounding after
+        r.slot += (size_t) dio_align_up((uint64_t) r0.nbytes + dio_align());
+        r.slot  = (r.slot + FTI_DIO_PAGE - 1) & ~(size_t) (FTI_DIO_PAGE - 1);
+    }
+    const size_t cap = r.slot ? region / r.slot : 0;
+    r.layer = (int32_t) layer;
+    r.ready = r.failed = false;
+    r.experts.clear();
+    r.idx.assign(n_expert, -1);
+    for (uint32_t e : experts) {
+        if (r.experts.size() >= cap) break;
+        if (e >= n_expert || r.idx[e] >= 0) continue;
+        r.idx[e] = (int32_t) r.experts.size();
+        r.experts.push_back(e);
+    }
+    r.pad.assign(r.experts.size() * EXPERT_NPARTS, 0);
+    if (r.experts.empty()) { r.layer = -1; return false; }
+    r.queued = true;
+    ahead_q_.push_back(ri);
+    cv_.notify_all();
+    return true;
+}
+
+bool prefill_streamer::ahead_list(uint32_t layer, std::vector<int32_t> & idx) const {
+    const ahead_region & r = ar_[layer % 2];
+    if (r.layer != (int32_t) layer) return false;   // main thread only writes layer/idx; the reader reads them
+    idx = r.idx;
+    return true;
+}
+
+bool prefill_streamer::ahead_wait(uint32_t layer) {
+    const int ri = (int) (layer % 2);
+    const auto t0 = std::chrono::steady_clock::now();
+    std::unique_lock<std::mutex> lk(m_);
+    ahead_region & r = ar_[ri];
+    if (r.layer != (int32_t) layer) return false;
+    cv_.wait(lk, [&] { return stop_ || r.ready || r.failed; });
+    const double dw = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    t_ahead_wait += dw;
+    static const bool tr = getenv("FTI_CB_AHEAD_TRACE") != nullptr;
+    if (tr) fprintf(stderr, "[ahead] layer %2u: %zu experts, read %.1f ms, done %.1f ms before the wait, waited %.1f ms\n", layer,
+                    r.experts.size(), r.t_read * 1e3,
+                    r.ready ? std::max(0.0, std::chrono::duration<double>(t0 - r.t_done).count() * 1e3) : 0.0, dw * 1e3);
+    return r.ready;
+}
+
+const uint8_t * prefill_streamer::ahead_part(uint32_t layer, int32_t k, expert_part part) const {
+    const ahead_region & r = ar_[layer % 2];
+    if (r.layer != (int32_t) layer || k < 0 || (size_t) k >= r.experts.size()) return nullptr;
+    return r.base + (size_t) k * r.slot + r.qoff[part] + r.pad[(size_t) k * EXPERT_NPARTS + part];
+}
+
+void prefill_streamer::ahead_finish() {
+    std::unique_lock<std::mutex> lk(m_);
+    for (int i : ahead_q_) ar_[i].queued = false;
+    ahead_q_.clear();
+    cv_.wait(lk, [&] { return ahead_running_ < 0; });
+    for (ahead_region & r : ar_) { r.layer = -1; r.ready = r.failed = false; }
+}
+
+// Reader thread: each place's three parts, one aligned read each, a window of them in flight.
+bool prefill_streamer::read_ahead(ahead_region & r) {
+    std::vector<io_request> reqs;
+    reqs.reserve(r.experts.size() * EXPERT_NPARTS);
+    for (size_t k = 0; k < r.experts.size(); k++) {
+        for (int q = 0; q < EXPERT_NPARTS; q++) {
+            const byte_range br = mi_->expert_range((uint32_t) r.layer, r.experts[k], (expert_part) q);
+            if (!br.valid()) return false;
+            const uint64_t a0 = dio_align_down(br.offset);
+            r.pad[k * EXPERT_NPARTS + q] = (uint32_t) (br.offset - a0);
+            reqs.push_back(io_request{ br.shard, a0, dio_padded_size(br.offset, br.nbytes), r.base + k * r.slot + r.qoff[q], 0 });
+            bytes_ahead += br.nbytes;
+        }
+    }
+    const size_t WINDOW = PREFILL_READ_WINDOW;
+    const uint64_t err0 = io_.stat_errors;
+    uint64_t tags[256];
+    size_t i = 0, done = 0;
+    while (done < reqs.size()) {
+        while (i < reqs.size() && io_.in_flight() < WINDOW) {
+            const size_t k = io_.submit(&reqs[i], std::min(WINDOW - io_.in_flight(), reqs.size() - i));
+            if (k == 0) break;
+            i += k;
+        }
+        const size_t got = io_.reap(tags, 256, 1);
+        if (got == 0) return false;
+        done += got;
+    }
+    return io_.stat_errors == err0;
 }
 
 void prefill_streamer::fill_residents(hbuf & b, uint32_t layer, bool from_ram) {

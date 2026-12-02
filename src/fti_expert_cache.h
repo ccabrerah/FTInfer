@@ -249,6 +249,9 @@ public:
     // prompt path's CPU share: computed from in place on the CPU while the layer's other experts are fetched, which
     // never evicts (fetch_batch), so the slot stays put until the layer is done.
     int32_t ram_slot_file(uint32_t layer, uint32_t expert);
+    // Whether the VRAM or the RAM tier holds `expert` of `layer` now, without landing swaps or converting anything: the
+    // batched prompt path's layer-ahead read takes what neither holds. A hint only; the layer re-checks when it runs.
+    bool    resident_hint(uint32_t layer, uint32_t expert) const;
     void prefetch_begin(uint32_t layer, const uint32_t * expert_ids, uint32_t n) {
         pf_set s{layer, expert_ids, n};
         prefetch_begin(&s, 1);

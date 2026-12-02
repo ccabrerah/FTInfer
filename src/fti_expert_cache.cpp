@@ -1263,6 +1263,17 @@ int32_t expert_cache::ram_slot_file(uint32_t layer, uint32_t expert) {
     return s;
 }
 
+bool expert_cache::resident_hint(uint32_t layer, uint32_t expert) const {
+    if (layer >= blk_.size() || expert >= hot_->hp().n_expert) return false;
+    const layer_pool & lp = blk_[layer];
+    if (vram_buf_ && lp.g_slots > 0 && !lp.g_lent) {
+        const int32_t gs = lp.g_expert_slot[expert];
+        if (gs >= 0 && lp.g_valid[gs] && lp.g_slot_expert[gs] == (uint16_t) expert) return true;
+    }
+    const int32_t s = lp.expert_slot[expert];
+    return s >= 0 && lp.slot_expert[s] == (uint16_t) expert && lp.slot_valid[s] && !lp.slot_cold[s];
+}
+
 bool expert_cache::fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
                                uint8_t * bounce, size_t bounce_bytes) {
     return fetch_batch_begin(layer, expert_ids, n, out, bounce, bounce_bytes) && fetch_batch_end();

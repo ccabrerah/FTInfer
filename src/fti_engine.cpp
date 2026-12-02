@@ -255,6 +255,7 @@ bool engine::init(const model_index * hot, const model_index * cold,
     t_a2slot_ = ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, U, 1 + MTP_MAX_DRAFTS);
     t_a2w_    = ggml_new_tensor_3d(wctx_, GGML_TYPE_F32, 1, U, 1 + MTP_MAX_DRAFTS);
     t_selnext_= ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, FTI_SPEC_MAX, Bd);
+    t_pnext_  = ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, CB_AHEAD_K_MAX, Bd);   // the cache-batched path runs on this work set
     t_selnext2_= ggml_new_tensor_2d(wctx_, GGML_TYPE_I32, FTI_SPEC_MAX, Bd);
     t_specscore_= ggml_new_tensor_2d(wctx_, GGML_TYPE_F32, FTI_SPEC_MAX, Bd);
     t_hcmean_   = ggml_new_tensor_2d(wctx_, GGML_TYPE_F32, hc, 1);   // (1/hc, ...): the stream mean as a matmul
@@ -1553,12 +1554,14 @@ void engine::save_work_set(work_set & ws) const {
     ws.res[0] = res_[0]; ws.res[1] = res_[1];
     ws.cur = t_cur_; ws.emb = t_emb_; ws.sh = t_sh_; ws.pg = t_pg_; ws.pc = t_pc_; ws.ple = t_ple_;
     ws.inject = t_inject_; ws.sel = t_sel_; ws.w = t_w_; ws.tok = inp_tok_; ws.pos = inp_pos_; ws.plei = inp_ple_;
+    ws.pnext = t_pnext_;
 }
 void engine::load_work_set(const work_set & ws) {
     t_xdump_ = ws.xdump;
     res_[0] = ws.res[0]; res_[1] = ws.res[1];
     t_cur_ = ws.cur; t_emb_ = ws.emb; t_sh_ = ws.sh; t_pg_ = ws.pg; t_pc_ = ws.pc; t_ple_ = ws.ple;
     t_inject_ = ws.inject; t_sel_ = ws.sel; t_w_ = ws.w; inp_tok_ = ws.tok; inp_pos_ = ws.pos; inp_ple_ = ws.plei;
+    t_pnext_ = ws.pnext;
 }
 
 // A streamed prefill is about to run: hand the expert tier's dynamic buffer
@@ -2434,6 +2437,28 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         return ggml_view_2d(c, t, t->ne[0], T, t->nb[1], 0);
     };
 
+    // FTI_CB_AHEAD (default on; 0 = off): the cache-batched path predicts the next layer's experts in this layer's graph
+    // (its router on this layer's residual, top FTI_CB_AHEAD_K per token, default 12) and reads the predicted ones that
+    // neither tier holds once this layer's own misses have landed (prefill_streamer::ahead_start): the disk streams
+    // through this layer's last chunk, its CPU share and the next layer's dense graph instead of waiting for the next
+    // layer's routing. From FTI_CB_AHEAD_MIN_T tokens (default 64).
+    static const bool ahead_env = !getenv("FTI_CB_AHEAD") || atoi(getenv("FTI_CB_AHEAD")) != 0;
+    static const int  ahead_min_t = getenv("FTI_CB_AHEAD_MIN_T") ? atoi(getenv("FTI_CB_AHEAD_MIN_T")) : 64;
+    static const int  ahead_k = std::max(1, std::min(CB_AHEAD_K_MAX, getenv("FTI_CB_AHEAD_K") ? atoi(getenv("FTI_CB_AHEAD_K")) : 12));
+    const bool ahead = ahead_env && cbatch && !decode && T >= ahead_min_t && t_pnext_ && !getenv("FTI_CB_NO_PIPE");
+    struct ahead_guard { prefill_streamer & p; bool on; ~ahead_guard() { if (on) p.ahead_finish(); } } ahead_guard_{pf_, ahead};
+    auto ahead_issue = [&](uint32_t l) {   // from pnext_, read back with layer l - 1's routing
+        std::vector<uint32_t> votes(hp_.n_expert, 0);
+        for (int64_t k = 0; k < (int64_t) ahead_k * T; k++) {
+            const int32_t e = pnext_[(size_t) (k / ahead_k) * CB_AHEAD_K_MAX + (size_t) (k % ahead_k)];
+            if (e >= 0 && e < (int32_t) hp_.n_expert) votes[e]++;
+        }
+        std::vector<uint32_t> miss;
+        for (uint32_t e = 0; e < hp_.n_expert; e++) if (votes[e] && !ec_.resident_hint(l, e)) miss.push_back(e);
+        std::stable_sort(miss.begin(), miss.end(), [&](uint32_t a, uint32_t b) { return votes[a] > votes[b]; });   // if the region fills
+        pf_.ahead_start(l, miss);
+    };
+
     for (uint32_t il = 0; il < hp_.n_layer; il++) {
         const bool is_ple = std::find(hp_.ple_layers.begin(), hp_.ple_layers.end(), (int32_t) il)
                           != hp_.ple_layers.end();
@@ -2632,6 +2657,11 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             gb.moe_route(cur2, il, &sl, &wt);
             gb.gate_drop = 0.0f;
             ggml_tensor * sh = gb.shared_expert(cur2, il);
+            if (ahead && il + 1 < hp_.n_layer) {   // FTI_CB_AHEAD: the next layer's experts, predicted from this residual
+                ggml_tensor * pn = gb.moe_route_predict(r, (int) il + 1, ahead_k, nullptr, nullptr);
+                if (!ggml_is_contiguous(pn)) pn = ggml_cont(c, pn);
+                ggml_build_forward_expand(g, ggml_cpy(c, pn, ggml_view_2d(c, t_pnext_, ahead_k, T, t_pnext_->nb[1], 0)));
+            }
 
             ggml_tensor * pg_here = nullptr;
             if (moe_in_graph(il)) {
@@ -2867,6 +2897,10 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
         } else {
             ggml_backend_tensor_get(t_sel_, sel_.data(), 0, (size_t) U * T * sizeof(int32_t));
             ggml_backend_tensor_get(t_w_,   wgt_.data(), 0, (size_t) U * T * sizeof(float));
+            if (ahead && il + 1 < hp_.n_layer) {
+                pnext_.resize((size_t) CB_AHEAD_K_MAX * T);
+                ggml_backend_tensor_get(t_pnext_, pnext_.data(), 0, (size_t) CB_AHEAD_K_MAX * T * sizeof(int32_t));
+            }
         }
         if (decode) t_readback += std::chrono::duration<double>(std::chrono::steady_clock::now() - trb0).count();
         if (t_xdec_ && decode && T == 1) {   // this token's true routing of layer il; the record is complete at the last layer
@@ -3396,7 +3430,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             for (uint32_t e = 0; e < hp_.n_expert; e++) if (cnt[e]) uniq.push_back(e);
 
             // Misses land in the prefill's idle host staging, not in the RAM tier.
-            size_t bounce_bytes = 0; uint8_t * bounce = pf_.host_scratch(bounce_bytes);
+            size_t bounce_bytes = 0; uint8_t * bounce = pf_.borrow_scratch(bounce_bytes);
             const uint32_t bounce_slots = bounce && ec_.block_bytes(il) ? (uint32_t) std::min<size_t>(1u << 16, bounce_bytes / ec_.block_bytes(il)) : 0;
             // Pipelined (FTI_CB_NO_PIPE=1: not): the bounce in two halves, so the next chunk's reads land in one while this
             // chunk uploads and computes from the other.
@@ -3595,13 +3629,39 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 }
             }
             const auto t_chunks0 = std::chrono::steady_clock::now();   // the GPU side's time, for the share's estimate
+            // The misses the layer-ahead read took (FTI_CB_AHEAD) go first, their handles into its region; the rest are
+            // fetched behind them. n_ah of them; the read is waited for before the first chunk that uploads one.
+            size_t n_ah = 0;
+            bool ah_waited = false;
+            std::vector<int32_t> ah_idx;
+            if (ahead && pipe && pf_.ahead_list(il, ah_idx)) {
+                std::stable_partition(uniq.begin(), uniq.end(), [&](uint32_t e) { return ah_idx[e] >= 0; });
+                while (n_ah < uniq.size() && ah_idx[uniq[n_ah]] >= 0) n_ah++;
+                for (int32_t k : ah_idx) n_cb_ahead_read += k >= 0;
+                n_cb_ahead_used += n_ah;
+            }
             auto begin_chunk = [&](size_t c, int h) {
-                const uint32_t nc = (uint32_t) std::min<size_t>(chunk, uniq.size() - c);
-                return ec_.fetch_batch_begin(il, uniq.data() + c, nc, ch_buf[h].data(), bounce + (size_t) h * half_bytes, half_bytes);
+                const size_t nc = std::min<size_t>(chunk, uniq.size() - c);
+                for (size_t i = c; i < std::min(c + nc, n_ah); i++) {
+                    expert_handle & hd = ch_buf[h][i - c];
+                    hd = expert_handle{};
+                    for (int q = 0; q < EXPERT_NPARTS; q++) {
+                        hd.part[q] = pf_.ahead_part(il, ah_idx[uniq[i]], (expert_part) q);
+                        hd.type[q] = rt.type[q];
+                        if (!hd.part[q]) return false;
+                    }
+                    hd.on_gpu = false; hd.slot = -1;
+                }
+                const size_t f0 = std::max(c, n_ah);
+                if (f0 >= c + nc) return true;
+                return ec_.fetch_batch_begin(il, uniq.data() + f0, (uint32_t) (c + nc - f0), ch_buf[h].data() + (f0 - c),
+                                             bounce + (size_t) h * half_bytes, half_bytes);
             };
             if (pipe && !uniq.empty() && !begin_chunk(0, 0)) {
                 err = "expert fetch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false;
             }
+            bool ah_issued = !(ahead && il + 1 < hp_.n_layer);
+            if (!ah_issued && uniq.empty()) { ahead_issue(il + 1); ah_issued = true; }
             if (run_vmem) run_vmem();   // the VRAM-resident experts, while the first misses land and the CPU works
             int hcur = 0;
             for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk, hcur ^= (pipe ? 1 : 0)) {
@@ -3611,7 +3671,10 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 bool fetched;
                 if (pipe) {   // this chunk's reads, then the next chunk's started before this one uploads
                     fetched = ec_.fetch_batch_end();
+                    if (fetched && c0 < n_ah && !ah_waited) { fetched = pf_.ahead_wait(il); ah_waited = true; }
                     if (fetched && c0 + chunk < uniq.size()) fetched = begin_chunk(c0 + chunk, hcur ^ 1);
+                    // the layer's own reads are done: the next layer's predicted misses take the disk
+                    if (fetched && !ah_issued && c0 + chunk >= uniq.size()) { ahead_issue(il + 1); ah_issued = true; }
                 } else {
                     fetched = bounce_slots ? ec_.fetch_batch(il, uniq.data() + c0, n, ch.data(), bounce, bounce_bytes)
                                            : ec_.fetch(il, uniq.data() + c0, n, ch.data());

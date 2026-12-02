@@ -362,6 +362,7 @@ public:
     // restores them, and on the cache-batched path the uploads of non-VRAM experts and the MoE graphs (FTI_REQ_PROFILE)
     double t_pb_layerA = 0, t_pb_io = 0, t_pb_moe_gpu = 0, t_pb_moe_cpu = 0, t_pb_upload = 0, t_pb_mcompute = 0;
     double t_pb_cs_wait = 0;   // the batched path waiting for its CPU share
+    uint64_t n_cb_ahead_read = 0, n_cb_ahead_used = 0;   // FTI_CB_AHEAD: experts its reads brought in / the layers used
     double t_pf_zero = 0, t_pf_readback = 0, t_pf_sync = 0, t_pf_prefetch = 0, t_pf_head = 0;   // previously untimed prefill phases
     double t_pf_attn_in = 0, t_pf_pos = 0;   // mask/indexer build and position upload, per chunk
     double t_pf_ple_hint = 0;   // of t_pf_embed's prompt: the PLE page hints (ple_willneed)
@@ -627,6 +628,7 @@ private:
         ggml_tensor * cur = nullptr, * emb = nullptr, * sh = nullptr, * pg = nullptr, * pc = nullptr, * ple = nullptr;
         ggml_tensor * inject = nullptr, * sel = nullptr, * w = nullptr, * tok = nullptr, * pos = nullptr, * plei = nullptr;
         ggml_tensor * xdump = nullptr;
+        ggml_tensor * pnext = nullptr;   // FTI_CB_AHEAD: the next layer's predicted experts [CB_AHEAD_K_MAX, Bd] (decode's set only)
     };
     work_set              dec_ws_;
     ggml_context *        pwctx_ = nullptr;  ggml_backend_buffer_t pwbuf_ = nullptr;
@@ -671,6 +673,9 @@ private:
     ggml_tensor * t_cur_ = nullptr, * t_inject_ = nullptr, * t_sel_ = nullptr, * t_w_ = nullptr;
     ggml_tensor * t_emb_ = nullptr;   // token embeddings, before the hc repeat
     ggml_tensor * t_selnext_ = nullptr, * t_selnext2_ = nullptr;
+    ggml_tensor * t_pnext_ = nullptr;          // decode's work set (the cache-batched path's); null in the prompt one
+    std::vector<int32_t> pnext_;               // its readback
+    static constexpr int CB_AHEAD_K_MAX = 16;
     ggml_tensor * t_specscore_ = nullptr;   // logits of the predicted candidates, best first
     // Decode readback pack: one F32 tensor aliasing the first rows of t_cur_ that
     // holds, in order, this layer's FFN input (n_embd), the gate weights (U), the

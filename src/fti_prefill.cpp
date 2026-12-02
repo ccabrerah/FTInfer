@@ -368,16 +368,27 @@ prefill_streamer::hbuf * prefill_streamer::enqueue_locked(uint32_t layer, bool f
     return &hb_[t];
 }
 
-void prefill_streamer::prefetch_layer(uint32_t layer, bool from_ram) {
+void prefill_streamer::prefetch_layer(uint32_t layer, bool from_ram, int32_t keep) {
     if (!overlap_) return;
     std::lock_guard<std::mutex> lk(m_);
     if (stop_) return;
     if (pft_on()) fprintf(stderr, "[pft] t=%.0f main prefetch_layer(%u) called\n", pft_ms(), layer);
     if (hb_[0].layer == (int32_t) layer || hb_[1].layer == (int32_t) layer) return;
-    // One speculative job at a time; a layer that is actually needed jumps the
-    // queue via load_layer instead.
-    if (want_layer_ >= 0 || reading_) return;
-    const int t = 1 - front_;
+    int t;
+    if (keep >= 0) {
+        // Behind a running read: the buffer that does not hold `keep` (queued, landing or landed), and only when no
+        // job is queued (one slot: a queued `keep` must start first).
+        if (want_layer_ >= 0) return;
+        if (hb_[0].layer == keep)      t = 1;
+        else if (hb_[1].layer == keep) t = 0;
+        else return;
+        if (reading_ && want_buf_ == t) return;   // cannot happen: the read in flight is `keep`'s
+    } else {
+        // One speculative job at a time; a layer that is actually needed jumps the
+        // queue via load_layer instead.
+        if (want_layer_ >= 0 || reading_) return;
+        t = 1 - front_;
+    }
     hb_[t].layer  = (int32_t) layer;
     hb_[t].ready  = false;
     hb_[t].failed = false;

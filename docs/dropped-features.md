@@ -429,6 +429,15 @@ day (below).
 - **Why not:** ~130 lines for 3-4% on synthetic long prompts and nothing on the benchmark. The host-device link is PCIe
   3.0 x16 here (the Ryzen 7 5700 is a Cezanne part): ~12.5 GB/s for every copy.
 
+### Prefill expert groups (`FTI_PF_GROUPS`, 2026-12-02, never merged)
+
+- **What it did:** the long-prompt path's reader landed each layer's experts in groups (8 of 64) and published each one;
+  the main thread uploaded every group as it landed instead of waiting for the whole layer.
+- **Data:** exact (prefill hashes identical). On top of the early read-ahead (the next layer's read queued at the
+  start of each layer, adopted): 12K 25.6 -> 24.8 s, 48K 80.8 vs 81.0 s, benchmark t1 5.75 vs 5.78 s.
+- **Why not:** ~100 lines for nothing measurable: with the read-ahead the disk no longer waits, and the uploads cost the
+  same GPU time whenever they run on this machine.
+
 ## Notes for anyone measuring here again
 
 - **Replay NLL is not a placement-independent number.** Expert placement differs between runs (it depends on

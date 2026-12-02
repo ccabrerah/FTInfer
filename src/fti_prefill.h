@@ -78,7 +78,10 @@ public:
     // `from_ram`: take the slices the RAM tier holds from it instead of the file
     // (only for a read that completes inside this prefill: the tier is stable
     // then; the wrap-around read of layer 0 for the next turn outlives it).
-    void prefetch_layer(uint32_t layer, bool from_ram = false);
+    // `keep` >= 0: queue it even while a read is running, into the buffer that does not hold layer `keep` (the one
+    // the caller still needs); used to start layer L+1's read at the beginning of layer L, so the disk goes straight on
+    // to it instead of waiting for L's upload. No-op if a job is already queued or no buffer holds `keep`.
+    void prefetch_layer(uint32_t layer, bool from_ram = false, int32_t keep = -1);
     // Who answers "what does the RAM tier hold of this layer" (main thread).
     using resident_source = std::function<void(uint32_t layer, std::vector<ram_slice> &)>;
     void set_resident_source(resident_source f) { res_src_ = std::move(f); }

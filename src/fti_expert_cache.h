@@ -238,6 +238,13 @@ public:
     // used to churn it (hit rate 95 -> 87% measured).
     bool   fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
                        uint8_t * bounce, size_t bounce_bytes);
+    // fetch_batch in two halves, so a chunk's reads run while the previous chunk uploads and computes: begin hands out
+    // the handles and submits the reads (as many as the engine takes now), end submits the rest and waits for all of
+    // them. One batch in flight at a time; the handles' bytes are valid after end.
+    bool   fetch_batch_begin(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
+                             uint8_t * bounce, size_t bounce_bytes);
+    bool   fetch_batch_end();
+    bool   fetch_batch_active() const { return fb_active_; }
     void prefetch_begin(uint32_t layer, const uint32_t * expert_ids, uint32_t n) {
         pf_set s{layer, expert_ids, n};
         prefetch_begin(&s, 1);
@@ -503,6 +510,9 @@ private:
     const model_index * hot_ = nullptr;
     const model_index * cold_ = nullptr;
     io_engine io_hot_, io_cold_;
+    std::vector<io_request> fb_reqs_;   // fetch_batch_begin's reads, reaped by fetch_batch_end
+    size_t fb_submitted_ = 0, fb_reaped_ = 0;
+    bool   fb_active_ = false;
     // Speculative reads get their own engine. Sharing one would let fetch_end()
     // drain the prefetch's completions -- reap() returns everything available,
     // not just what was asked for -- which both deadlocks the settle and marks

@@ -1255,11 +1255,18 @@ bool expert_cache::read_block_now(layer_pool & lp, uint32_t layer, int32_t slot,
 
 bool expert_cache::fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
                                uint8_t * bounce, size_t bounce_bytes) {
+    return fetch_batch_begin(layer, expert_ids, n, out, bounce, bounce_bytes) && fetch_batch_end();
+}
+
+bool expert_cache::fetch_batch_begin(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
+                                     uint8_t * bounce, size_t bounce_bytes) {
+    if (fb_active_ && !fetch_batch_end()) return false;   // one batch in flight
     if (layer >= blk_.size()) return false;
     land_layer(layer);
     layer_pool & lp = blk_[layer];
     if (!bounce || bounce_bytes < (size_t) n * lp.block_bytes) return false;
-    std::vector<io_request> reqs; reqs.reserve((size_t) n * EXPERT_NPARTS);
+    std::vector<io_request> & reqs = fb_reqs_;
+    reqs.clear(); reqs.reserve((size_t) n * EXPERT_NPARTS);
     uint32_t n_miss = 0;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t e = expert_ids[i];
@@ -1302,18 +1309,32 @@ bool expert_cache::fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint
         }
     }
     st_.batch_lookups += n; st_.batch_misses += n_miss;
+    // Submit what the engine takes now (the thread backend takes everything, io_uring up to its ring); end does the rest.
+    fb_submitted_ = 0; fb_reaped_ = 0; fb_active_ = true;
+    while (fb_submitted_ < reqs.size()) {
+        const size_t k = io_hot_.submit(reqs.data() + fb_submitted_, std::min<size_t>(64, reqs.size() - fb_submitted_));
+        if (k == 0) break;
+        fb_submitted_ += k;
+    }
+    return true;
+}
+
+bool expert_cache::fetch_batch_end() {
+    if (!fb_active_) return true;
+    fb_active_ = false;
+    std::vector<io_request> & reqs = fb_reqs_;
     // Every miss's reads, a window at a time.
-    size_t submitted = 0, reaped = 0; uint64_t tags[256];
-    while (submitted < reqs.size() || reaped < reqs.size()) {
-        if (submitted < reqs.size()) {
-            const size_t k = io_hot_.submit(reqs.data() + submitted, std::min<size_t>(64, reqs.size() - submitted));
-            submitted += k;
-            if (k > 0 && submitted < reqs.size()) continue;
+    uint64_t tags[256];
+    while (fb_submitted_ < reqs.size() || fb_reaped_ < reqs.size()) {
+        if (fb_submitted_ < reqs.size()) {
+            const size_t k = io_hot_.submit(reqs.data() + fb_submitted_, std::min<size_t>(64, reqs.size() - fb_submitted_));
+            fb_submitted_ += k;
+            if (k > 0 && fb_submitted_ < reqs.size()) continue;
         }
-        const size_t got = io_hot_.reap(tags, 256, reaped < submitted ? 1 : 0);
-        if (got == 0 && reaped < submitted) return false;
-        reaped += got;
-        if (submitted == reqs.size() && reaped == reqs.size()) break;
+        const size_t got = io_hot_.reap(tags, 256, fb_reaped_ < fb_submitted_ ? 1 : 0);
+        if (got == 0 && fb_reaped_ < fb_submitted_) return false;
+        fb_reaped_ += got;
+        if (fb_submitted_ == reqs.size() && fb_reaped_ == reqs.size()) break;
     }
     st_.n_reads += reqs.size();
     return true;

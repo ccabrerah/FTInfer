@@ -1838,6 +1838,9 @@ bool engine::eval_prefill_big(const int32_t * hist, int32_t n_hist, int32_t T, s
     for (uint32_t il = 0; il < hp_.n_layer; il++) {
         const bool is_ple  = std::find(hp_.ple_layers.begin(), hp_.ple_layers.end(), (int32_t) il) != hp_.ple_layers.end();
         const bool is_attn = hp_.is_attn_layer(il);
+        // The next layer's read queued behind this one's (into the other buffer: the previous layer's is free once its
+        // warm-up ran), so the disk goes straight on to it instead of waiting for this layer's upload.
+        if (il + 1 < hp_.n_layer) pf_.prefetch_layer(il + 1, true, (int32_t) il);
 
         // ---- graph A over all T, chunked ------------------------------------
         for (int64_t off = 0; off < T; ) {
@@ -3362,9 +3365,15 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             // Misses land in the prefill's idle host staging, not in the RAM tier.
             size_t bounce_bytes = 0; uint8_t * bounce = pf_.host_scratch(bounce_bytes);
             const uint32_t bounce_slots = bounce && ec_.block_bytes(il) ? (uint32_t) std::min<size_t>(1u << 16, bounce_bytes / ec_.block_bytes(il)) : 0;
+            // Pipelined (FTI_CB_NO_PIPE=1: not): the bounce in two halves, so the next chunk's reads land in one while this
+            // chunk uploads and computes from the other.
+            static const bool no_pipe = getenv("FTI_CB_NO_PIPE") != nullptr;
+            const size_t half_bytes = (bounce_bytes / 2) & ~(size_t) 4095;   // page-aligned second half
+            const uint32_t half_slots = ec_.block_bytes(il) ? (uint32_t) std::min<size_t>(1u << 16, half_bytes / ec_.block_bytes(il)) : 0;
+            const bool pipe = !no_pipe && half_slots >= 1;
             const uint32_t chunk = std::max<uint32_t>(1, std::min<uint32_t>(
                     std::min<uint32_t>(scr_slots_, cfg_.cache_batch_chunk),
-                    bounce_slots ? bounce_slots : std::max<uint32_t>(1, ec_.ram_tier(il).n_slots / 2)));
+                    bounce_slots ? (pipe ? half_slots : bounce_slots) : std::max<uint32_t>(1, ec_.ram_tier(il).n_slots / 2)));
             ggml_backend_tensor_set(t_pg_, zeros_.data(), 0, (size_t) n_embd * T * sizeof(float));
 
             size_t slice[EXPERT_NPARTS];
@@ -3372,7 +3381,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             const tier_view gt = ec_.gpu_tier(il);
             const tier_view rt = ec_.ram_tier(il);
 
-            std::vector<expert_handle> ch(chunk);
+            std::vector<expert_handle> ch_buf[2] = { std::vector<expert_handle>(chunk), std::vector<expert_handle>(pipe ? chunk : 0) };
             std::vector<int32_t> pos(hp_.n_expert, -1);
 
             // Per-term id matrices. ggml's MoE gather assumes an expert appears
@@ -3468,11 +3477,26 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 uniq.swap(rest);
             }
 
-            for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk) {
+            auto begin_chunk = [&](size_t c, int h) {
+                const uint32_t nc = (uint32_t) std::min<size_t>(chunk, uniq.size() - c);
+                return ec_.fetch_batch_begin(il, uniq.data() + c, nc, ch_buf[h].data(), bounce + (size_t) h * half_bytes, half_bytes);
+            };
+            if (pipe && !uniq.empty() && !begin_chunk(0, 0)) {
+                err = "expert fetch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false;
+            }
+            int hcur = 0;
+            for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk, hcur ^= (pipe ? 1 : 0)) {
                 const uint32_t n = (uint32_t) std::min<size_t>(chunk, uniq.size() - c0);
+                std::vector<expert_handle> & ch = ch_buf[hcur];
                 const auto ti = std::chrono::steady_clock::now();
-                const bool fetched = bounce_slots ? ec_.fetch_batch(il, uniq.data() + c0, n, ch.data(), bounce, bounce_bytes)
-                                                  : ec_.fetch(il, uniq.data() + c0, n, ch.data());
+                bool fetched;
+                if (pipe) {   // this chunk's reads, then the next chunk's started before this one uploads
+                    fetched = ec_.fetch_batch_end();
+                    if (fetched && c0 + chunk < uniq.size()) fetched = begin_chunk(c0 + chunk, hcur ^ 1);
+                } else {
+                    fetched = bounce_slots ? ec_.fetch_batch(il, uniq.data() + c0, n, ch.data(), bounce, bounce_bytes)
+                                           : ec_.fetch(il, uniq.data() + c0, n, ch.data());
+                }
                 if (!fetched) {
                     err = "expert fetch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false;
                 }

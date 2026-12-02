@@ -2438,10 +2438,10 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
     };
 
     // FTI_CB_AHEAD (default on; 0 = off): the cache-batched path predicts the next layer's experts in this layer's graph
-    // (its router on this layer's residual, top FTI_CB_AHEAD_K per token, default 12) and reads the predicted ones that
-    // neither tier holds once this layer's own misses have landed (prefill_streamer::ahead_start): the disk streams
-    // through this layer's last chunk, its CPU share and the next layer's dense graph instead of waiting for the next
-    // layer's routing. From FTI_CB_AHEAD_MIN_T tokens (default 64).
+    // (its router on this layer's residual, top FTI_CB_AHEAD_K per token, default 12) and, right after this layer's
+    // routing, reads the predicted ones that neither tier holds (prefill_streamer::ahead_start): the disk streams
+    // through this layer's MoE and the next layer's dense graph instead of waiting for the next layer's routing.
+    // From FTI_CB_AHEAD_MIN_T tokens (default 64).
     static const bool ahead_env = !getenv("FTI_CB_AHEAD") || atoi(getenv("FTI_CB_AHEAD")) != 0;
     static const int  ahead_min_t = getenv("FTI_CB_AHEAD_MIN_T") ? atoi(getenv("FTI_CB_AHEAD_MIN_T")) : 64;
     static const int  ahead_k = std::max(1, std::min(CB_AHEAD_K_MAX, getenv("FTI_CB_AHEAD_K") ? atoi(getenv("FTI_CB_AHEAD_K")) : 12));
@@ -3660,8 +3660,9 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             if (pipe && !uniq.empty() && !begin_chunk(0, 0)) {
                 err = "expert fetch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false;
             }
-            bool ah_issued = !(ahead && il + 1 < hp_.n_layer);
-            if (!ah_issued && uniq.empty()) { ahead_issue(il + 1); ah_issued = true; }
+            // The next layer's predicted reads start now, beside this layer's few remaining misses (most were read ahead
+            // too). Starting them after this layer's own reads instead left half the window: agent first turns +3.4 s.
+            if (ahead && il + 1 < hp_.n_layer) ahead_issue(il + 1);
             if (run_vmem) run_vmem();   // the VRAM-resident experts, while the first misses land and the CPU works
             int hcur = 0;
             for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk, hcur ^= (pipe ? 1 : 0)) {
@@ -3673,8 +3674,6 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                     fetched = ec_.fetch_batch_end();
                     if (fetched && c0 < n_ah && !ah_waited) { fetched = pf_.ahead_wait(il); ah_waited = true; }
                     if (fetched && c0 + chunk < uniq.size()) fetched = begin_chunk(c0 + chunk, hcur ^ 1);
-                    // the layer's own reads are done: the next layer's predicted misses take the disk
-                    if (fetched && !ah_issued && c0 + chunk >= uniq.size()) { ahead_issue(il + 1); ah_issued = true; }
                 } else {
                     fetched = bounce_slots ? ec_.fetch_batch(il, uniq.data() + c0, n, ch.data(), bounce, bounce_bytes)
                                            : ec_.fetch(il, uniq.data() + c0, n, ch.data());

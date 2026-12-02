@@ -173,7 +173,7 @@ struct engine_config {
     // the streamed sweep of every expert. Measured 2026-09-10 on Q4 at 131K: the sweep is
     // a flat ~12 s, the batch path 7-10 s up to ~400 tokens and level with it at 500+; the
     // larger decode buffers cost ~150 MB of VRAM.
-    uint32_t  prefill_decode_max = 512;
+    uint32_t  prefill_decode_max = 2048;   // 512 before the batched path was pipelined and shared with the CPU (a 595-token prompt 5.7 -> 3.0 s)
     // MemAvailable clamp on the expert RAM tier: frac of MemAvailable minus
     // headroom, a backstop for the command line. 0.75: on a 32 GB desktop with
     // zram (25 GB available) a 16 GB arena left 1.5 GB free at the worst point

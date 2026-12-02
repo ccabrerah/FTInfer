@@ -651,6 +651,9 @@ int main(int argc, char ** argv) {
                "next-layer prefetch issue %.2f s, zeroing %.2f s, head %.2f s | dense graphs: build %.2f, run %.2f, free %.2f s\n",
                eng.t_pf_ple_hint, eng.t_pf_embed, eng.t_pf_attn_in, eng.t_pf_pos, eng.t_pf_readback, eng.t_pf_sync, eng.t_pf_prefetch, eng.t_pf_zero, eng.t_pf_head,
                eng.t_pf_gA_build, eng.t_pf_gA_run, eng.t_pf_gA_free);
+    if (eng.n_prefill > 0 && (eng.n_pf_gA_attn > 0 || eng.n_pf_gA_dn > 0))
+        printf("prefill dense graphs by layer kind: attention %.2f s (%lld chunk graphs), DeltaNet %.2f s (%lld), of them PLE layers %.2f s\n",
+               eng.t_pf_gA_attn, (long long) eng.n_pf_gA_attn, eng.t_pf_gA_dn, (long long) eng.n_pf_gA_dn, eng.t_pf_gA_ple);
     if (eng.n_prefill > 0 && (eng.t_pf_graphA > 0 || eng.t_pf_moe > 0))
         printf("prefill expert sweep: read wait %.2f s, uploads issued %.2f s; %.1f GB read, %.1f GB from RAM, %.1f GB from VRAM\n",
                eng.pf_stats().t_read, eng.pf_stats().t_upload, eng.pf_stats().bytes_read / 1e9,

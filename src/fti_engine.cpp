@@ -3463,12 +3463,15 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             // per 48 experts: a short prompt's 200-400 experts per layer were ~300 synchronous graphs a prompt (0.48 s of its
             // ~1.35 s). The VRAM residency is the one fetch_batch() would report (vram_table: same condition). Not bit-identical
             // to the chunked sum (another addition order).
+            // Run after the misses' first reads and the CPU share have started (run_vmem below), so those overlap it.
+            std::function<void()> run_vmem;
+            std::vector<int32_t> vs(hp_.n_expert); std::vector<float> vm(hp_.n_expert);
+            std::vector<uint32_t> vmem;
             if (gt.n_slots > 0 && !uniq.empty()) {
-                std::vector<int32_t> vs(hp_.n_expert); std::vector<float> vm(hp_.n_expert);
                 ec_.vram_table(il, vs.data(), vm.data());
-                std::vector<uint32_t> rest, vmem;
+                std::vector<uint32_t> rest;
                 for (uint32_t e : uniq) (vm[e] > 0.0f ? vmem : rest).push_back(e);
-                if (!vmem.empty()) {
+                if (!vmem.empty()) run_vmem = [&]() {
                     const auto tmc0 = std::chrono::steady_clock::now();
                     std::vector<std::vector<std::pair<int32_t, float>>> lst((size_t) T);
                     int width = 0;
@@ -3506,7 +3509,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                     }
                     const double dmc = std::chrono::duration<double>(std::chrono::steady_clock::now() - tmc0).count();
                     t_pb_mcompute += dmc; t_moe_gpu += dmc; n_exp_gpu += vmem.size();
-                }
+                };
                 uniq.swap(rest);
             }
 
@@ -3599,6 +3602,7 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
             if (pipe && !uniq.empty() && !begin_chunk(0, 0)) {
                 err = "expert fetch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false;
             }
+            if (run_vmem) run_vmem();   // the VRAM-resident experts, while the first misses land and the CPU works
             int hcur = 0;
             for (size_t c0 = 0; c0 < uniq.size(); c0 += chunk, hcur ^= (pipe ? 1 : 0)) {
                 const uint32_t n = (uint32_t) std::min<size_t>(chunk, uniq.size() - c0);

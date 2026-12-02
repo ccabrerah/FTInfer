@@ -178,6 +178,9 @@ Extra arguments are appended to the server's command line (later values win).
 | `FTI_NO_CACHE_BATCH` | Short prompts as repeated decodes instead of one cache-batched step. |
 | `FTI_GRAPH_STASH` / `FTI_GRAPH_STASH_MB=N` | Keep the decode layer graphs of other step widths (MTP verify steps) instead of rebuilding them (on in the launcher) / their budget (default 256 MB; graphs in a shared arena count nothing). |
 | `FTI_GRAPH_ARENA=0` | The cached decode layer graphs each keep their own compute buffer (48 x 6-9 MB per step width) instead of sharing one per width (default: shared; bit-identical). |
+| `FTI_CB_CPU_SHARE=0` | Prompts of up to 512 tokens: every expert on the GPU. By default the RAM-resident experts few of the batch's tokens route to are computed on the CPU beside the GPU (their bytes never cross the host link): benchmark prefill -10%, short prompts' time to first token -30-45%. Not bit-identical run to run. |
+| `FTI_CB_CPU_ADAPT=0` / `FTI_CB_CPU_US1=us` / `FTI_CB_GPU_US=us` | The CPU share's split from fixed costs (CPU per routed pair, default 90 us; GPU per expert, 280 us) instead of running means of the measured ones: the same prompt splits, and answers, the same way every run. |
+| `FTI_CB_NO_PIPE=1` | The batched prompt path fetches each chunk of experts after the previous one computed (the next chunk's reads otherwise overlap this chunk's upload and compute). |
 
 ### Decode and prefill graph (A/B against older paths)
 

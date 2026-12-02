@@ -24,6 +24,9 @@
 
 #include <functional>
 #include <string>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include "ggml-alloc.h"
@@ -358,6 +361,7 @@ public:
     // where a prompt batch's time goes (eval_batch, not decode): the decode split counters' share, taken before split_guard
     // restores them, and on the cache-batched path the uploads of non-VRAM experts and the MoE graphs (FTI_REQ_PROFILE)
     double t_pb_layerA = 0, t_pb_io = 0, t_pb_moe_gpu = 0, t_pb_moe_cpu = 0, t_pb_upload = 0, t_pb_mcompute = 0;
+    double t_pb_cs_wait = 0;   // the batched path waiting for its CPU share
     double t_pf_zero = 0, t_pf_readback = 0, t_pf_sync = 0, t_pf_prefetch = 0, t_pf_head = 0;   // previously untimed prefill phases
     double t_pf_attn_in = 0, t_pf_pos = 0;   // mask/indexer build and position upload, per chunk
     double t_pf_ple_hint = 0;   // of t_pf_embed's prompt: the PLE page hints (ple_willneed)
@@ -524,6 +528,17 @@ private:
 
     ggml_gallocr_t galloc_gpu_ = nullptr;
     ggml_gallocr_t galloc_cpu_ = nullptr;
+    ggml_gallocr_t galloc_cpu_share_ = nullptr;   // the batched path's CPU share (its worker thread only)
+    // The CPU share's one worker thread, kept for the engine's life (a thread per layer built a new OpenMP team each
+    // time), and its running cost estimates (us): CPU per routed pair, GPU per expert it uploads and computes.
+    std::thread             cs_thread_;
+    std::mutex              cs_m_;
+    std::condition_variable cs_cv_;
+    std::function<void()>   cs_job_;
+    bool                    cs_busy_ = false, cs_quit_ = false;
+    double                  cs_cpu_us_pair_ = 0.0, cs_gpu_us_exp_ = 0.0;
+    void cs_submit(std::function<void()> job);
+    void cs_wait();
     // The decode GPU MoE graph gets its own allocator and outlives its launch:
     // it is submitted with ggml_backend_graph_compute_async and settled after
     // the I/O wait and the CPU MoE, so it must not share an arena with any

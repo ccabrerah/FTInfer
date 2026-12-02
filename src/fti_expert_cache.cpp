@@ -1253,6 +1253,16 @@ bool expert_cache::read_block_now(layer_pool & lp, uint32_t layer, int32_t slot,
     return true;
 }
 
+int32_t expert_cache::ram_slot_file(uint32_t layer, uint32_t expert) {
+    if (layer >= blk_.size() || expert >= hot_->hp().n_expert) return -1;
+    land_layer(layer);
+    layer_pool & lp = blk_[layer];
+    const int32_t s = lp.expert_slot[expert];
+    if (s < 0 || lp.slot_expert[s] != (uint16_t) expert || !lp.slot_valid[s] || lp.slot_cold[s]) return -1;
+    to_file_layout(lp, (uint32_t) s);
+    return s;
+}
+
 bool expert_cache::fetch_batch(uint32_t layer, const uint32_t * expert_ids, uint32_t n, expert_handle * out,
                                uint8_t * bounce, size_t bounce_bytes) {
     return fetch_batch_begin(layer, expert_ids, n, out, bounce, bounce_bytes) && fetch_batch_end();

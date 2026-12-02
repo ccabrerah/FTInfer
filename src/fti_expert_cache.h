@@ -245,6 +245,10 @@ public:
                              uint8_t * bounce, size_t bounce_bytes);
     bool   fetch_batch_end();
     bool   fetch_batch_active() const { return fb_active_; }
+    // The RAM tier's slot of a resident expert (valid, not cold), converted to the file layout, or -1. For the batched
+    // prompt path's CPU share: computed from in place on the CPU while the layer's other experts are fetched, which
+    // never evicts (fetch_batch), so the slot stays put until the layer is done.
+    int32_t ram_slot_file(uint32_t layer, uint32_t expert);
     void prefetch_begin(uint32_t layer, const uint32_t * expert_ids, uint32_t n) {
         pf_set s{layer, expert_ids, n};
         prefetch_begin(&s, 1);

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -52,6 +53,12 @@ engine::~engine() {
     for (ggml_gallocr_t a : gA_arena_) if (a) ggml_gallocr_free(a);   // after every graph planned in them
     if (galloc_gpu_) ggml_gallocr_free(galloc_gpu_);
     if (galloc_cpu_) ggml_gallocr_free(galloc_cpu_);
+    if (cs_thread_.joinable()) {
+        { std::lock_guard<std::mutex> lk(cs_m_); cs_quit_ = true; }
+        cs_cv_.notify_all();
+        cs_thread_.join();
+    }
+    if (galloc_cpu_share_) ggml_gallocr_free(galloc_cpu_share_);
     if (galloc_moe_) ggml_gallocr_free(galloc_moe_);
     if (wbuf_) ggml_backend_buffer_free(wbuf_);
     if (hbuf_) ggml_backend_buffer_free(hbuf_);
@@ -1660,6 +1667,32 @@ bool engine::arena_alloc(layer_graph & lg, size_t T) {
     static uint64_t uid = 1ull << 62;   // a new plan is a new graph to any backend cache keyed on the uid
     lg.gf->uid = ++uid;
     return true;
+}
+
+void engine::cs_submit(std::function<void()> job) {
+    if (!cs_thread_.joinable())
+        cs_thread_ = std::thread([this] {
+            std::unique_lock<std::mutex> lk(cs_m_);
+            for (;;) {
+                cs_cv_.wait(lk, [&] { return cs_quit_ || cs_busy_; });
+                if (cs_quit_) return;
+                std::function<void()> j = std::move(cs_job_);
+                lk.unlock();
+                j();
+                lk.lock();
+                cs_busy_ = false;
+                cs_cv_.notify_all();
+            }
+        });
+    std::lock_guard<std::mutex> lk(cs_m_);
+    cs_job_ = std::move(job);
+    cs_busy_ = true;
+    cs_cv_.notify_all();
+}
+
+void engine::cs_wait() {
+    std::unique_lock<std::mutex> lk(cs_m_);
+    cs_cv_.wait(lk, [&] { return !cs_busy_; });
 }
 
 void engine::sync_tier_epoch() {
@@ -3477,6 +3510,88 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 uniq.swap(rest);
             }
 
+            // The CPU share (the reference engine's prompt CPU share; FTI_CB_CPU_SHARE=0: off): the RAM-resident experts
+            // few of the batch's tokens route to are computed on the CPU, idle during a prompt, by one worker thread while
+            // the GPU fetches, uploads and computes the rest -- their bytes never cross the host link (~12.5 GB/s here).
+            // Taken lowest count first while the CPU's estimated time stays under the GPU's for what is left, so both end
+            // together; both costs are running means of what each side measured beside the other (FTI_CB_CPU_ADAPT=0:
+            // the seeds FTI_CB_CPU_US1 / FTI_CB_GPU_US kept, so the split, and the answer, repeat). The CPU rounds
+            // differently from the GPU, and the adaptive split moves with timing: not bit-identical run to run.
+            static const bool cpu_share = !getenv("FTI_CB_CPU_SHARE") || atoi(getenv("FTI_CB_CPU_SHARE")) != 0;
+            static const bool cs_adapt  = !getenv("FTI_CB_CPU_ADAPT") || atoi(getenv("FTI_CB_CPU_ADAPT")) != 0;
+            static const double cs_us0 = getenv("FTI_CB_CPU_US0") ? atof(getenv("FTI_CB_CPU_US0")) : 10.0;
+            // the running means, seeded with what a cold, contended CPU expert and an uploaded expert measured
+            if (cs_cpu_us_pair_ <= 0.0) cs_cpu_us_pair_ = getenv("FTI_CB_CPU_US1") ? atof(getenv("FTI_CB_CPU_US1")) : 90.0;
+            if (cs_gpu_us_exp_  <= 0.0) cs_gpu_us_exp_  = getenv("FTI_CB_GPU_US")  ? atof(getenv("FTI_CB_GPU_US"))  : 280.0;
+            const double cs_gpu = cs_gpu_us_exp_, cs_us1 = cs_cpu_us_pair_;
+            std::vector<float> cs_acc;       // the CPU's partial, [n_embd, T]
+            bool cs_running = false, cs_ok = true; double cs_time = 0.0; size_t cs_n = 0; int64_t cs_pairs = 0;
+            struct cs_wait_guard { engine & e; bool & on; ~cs_wait_guard() { if (on) e.cs_wait(); } } cs_guard{*this, cs_running};   // any early return
+            if (cpu_share && !uniq.empty() && rt.n_slots > 0) {
+                std::vector<std::pair<uint32_t, int32_t>> cand;   // (expert, RAM slot), lowest count first
+                for (uint32_t e : uniq) { const int32_t sl = ec_.ram_slot_file(il, e); if (sl >= 0) cand.push_back({e, sl}); }
+                std::stable_sort(cand.begin(), cand.end(), [&](const auto & a, const auto & b) { return cnt[a.first] < cnt[b.first]; });
+                double g = cs_gpu * (double) uniq.size(), c = 0.0;
+                std::vector<int32_t> cs_slot(hp_.n_expert, -1);
+                for (const auto & [e, sl] : cand) {
+                    const double ce = cs_us0 + cs_us1 * cnt[e];
+                    if (c + ce > g - cs_gpu) break;
+                    c += ce; g -= cs_gpu; cs_slot[e] = sl; cs_n++;
+                }
+                if (cs_n > 0) {
+                    std::vector<uint32_t> keep;
+                    for (uint32_t e : uniq) if (cs_slot[e] < 0) keep.push_back(e);
+                    uniq.swap(keep);
+                    // (token, slot, weight) per pair of the CPU's experts, and the MoE input rows on the host
+                    struct cs_pair { int32_t t, slot; float w; };
+                    auto pairs = std::make_shared<std::vector<cs_pair>>();
+                    for (int64_t t = 0; t < T; t++)
+                        for (int64_t j = 0; j < U; j++) {
+                            const int32_t e = sel_[t * U + j];
+                            if (e >= 0 && e < (int32_t) hp_.n_expert && cs_slot[e] >= 0) pairs->push_back({(int32_t) t, cs_slot[e], wgt_[t * U + j]});
+                        }
+                    cs_pairs = (int64_t) pairs->size();
+                    auto xin = std::make_shared<std::vector<float>>((size_t) n_embd * T);
+                    ggml_backend_tensor_get(t_cur_, xin->data(), 0, xin->size() * sizeof(float));
+                    cs_acc.assign((size_t) n_embd * T, 0.0f);
+                    if (!galloc_cpu_share_) galloc_cpu_share_ = ggml_gallocr_new(wh_.buft());
+                    cs_running = true;
+                    cs_submit([&, pairs, xin]() {
+                        const auto tc0 = std::chrono::steady_clock::now();
+                        const int64_t P = (int64_t) pairs->size();
+                        ggml_init_params ip{}; ip.mem_size = ggml_tensor_overhead() * 64 + ggml_graph_overhead(); ip.no_alloc = true;
+                        ggml_context * c2 = ggml_init(ip);
+                        ggml_cgraph * g2 = ggml_new_graph(c2);
+                        ggml_tensor * x   = ggml_new_tensor_2d(c2, GGML_TYPE_F32, n_embd, P);    ggml_set_input(x);
+                        ggml_tensor * ids = ggml_new_tensor_2d(c2, GGML_TYPE_I32, 1, P);         ggml_set_input(ids);
+                        ggml_tensor * w   = ggml_new_tensor_3d(c2, GGML_TYPE_F32, 1, 1, P);      ggml_set_input(w);
+                        ggml_tensor * wd  = moe_id_wd(c2, rt, ids, w, x, n_embd, hp_.n_ff_exp, 1, P);   // [n_embd, 1, P]
+                        ggml_set_output(wd);
+                        ggml_build_forward_expand(g2, wd);
+                        if (!ggml_gallocr_alloc_graph(galloc_cpu_share_, g2)) { cs_ok = false; ggml_free(c2); return; }
+                        std::vector<float> xr((size_t) n_embd * P), wv((size_t) P); std::vector<int32_t> iv((size_t) P);
+                        for (int64_t p = 0; p < P; p++) {
+                            const cs_pair & q = (*pairs)[p];
+                            memcpy(xr.data() + (size_t) p * n_embd, xin->data() + (size_t) q.t * n_embd, (size_t) n_embd * sizeof(float));
+                            iv[p] = q.slot; wv[p] = q.w;
+                        }
+                        ggml_backend_tensor_set(x, xr.data(), 0, xr.size() * sizeof(float));
+                        ggml_backend_tensor_set(ids, iv.data(), 0, iv.size() * sizeof(int32_t));
+                        ggml_backend_tensor_set(w, wv.data(), 0, wv.size() * sizeof(float));
+                        if (ggml_backend_graph_compute(wh_.backend(), g2) != GGML_STATUS_SUCCESS) { cs_ok = false; ggml_free(c2); return; }
+                        std::vector<float> out((size_t) n_embd * P);
+                        ggml_backend_tensor_get(wd, out.data(), 0, out.size() * sizeof(float));
+                        for (int64_t p = 0; p < P; p++) {   // in pair order: per token, its experts in selection order
+                            float * dst = cs_acc.data() + (size_t) (*pairs)[p].t * n_embd;
+                            const float * src = out.data() + (size_t) p * n_embd;
+                            for (int64_t k = 0; k < n_embd; k++) dst[k] += src[k];
+                        }
+                        ggml_free(c2);
+                        cs_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - tc0).count();
+                    });
+                }
+            }
+            const auto t_chunks0 = std::chrono::steady_clock::now();   // the GPU side's time, for the share's estimate
             auto begin_chunk = [&](size_t c, int h) {
                 const uint32_t nc = (uint32_t) std::min<size_t>(chunk, uniq.size() - c);
                 return ec_.fetch_batch_begin(il, uniq.data() + c, nc, ch_buf[h].data(), bounce + (size_t) h * half_bytes, half_bytes);
@@ -3568,9 +3683,23 @@ bool engine::eval_batch(const int32_t * hist, int32_t n_hist, int32_t T, std::st
                 t_moe_gpu += std::chrono::duration<double>(std::chrono::steady_clock::now() - tm0).count();
                 n_exp_gpu += n;
             }
+            if (cs_running) {
+                const double t_gpu = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_chunks0).count();
+                const auto tj = std::chrono::steady_clock::now();
+                cs_wait(); cs_running = false;
+                t_moe_cpu += cs_time; n_exp_cpu += cs_n;
+                t_pb_cs_wait += std::chrono::duration<double>(std::chrono::steady_clock::now() - tj).count();
+                if (!cs_ok) { err = "CPU share of a prompt batch failed"; if (ibuf) ggml_backend_buffer_free(ibuf); if (ictx) ggml_free(ictx); return false; }
+                // running means of both sides' costs, for the next layers' split (both measured beside each other)
+                if (cs_adapt && cs_pairs > 0 && cs_time > 0.0)
+                    cs_cpu_us_pair_ = 0.7 * cs_cpu_us_pair_ + 0.3 * std::max(1.0, (cs_time * 1e6 - cs_us0 * (double) cs_n) / (double) cs_pairs);
+                if (cs_adapt && !uniq.empty() && t_gpu > 0.0)
+                    cs_gpu_us_exp_ = 0.7 * cs_gpu_us_exp_ + 0.3 * (t_gpu * 1e6 / (double) uniq.size());
+            }
             ec_.settle_promotions();
             pc_zero_t_ = nullptr;
-            ggml_backend_tensor_set(t_pc_, zeros_.data(), 0, (size_t) n_embd * T * sizeof(float));
+            // the CPU share's partial (or zeros): the next layer's fold adds t_pc_ to t_pg_ and t_sh_
+            ggml_backend_tensor_set(t_pc_, cs_acc.empty() ? zeros_.data() : cs_acc.data(), 0, (size_t) n_embd * T * sizeof(float));
         } else {
             // ---- prefill: expert-major permutation over the whole batch -----
             struct pair { int32_t e, tok, slot; };

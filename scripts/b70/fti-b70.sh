@@ -6,6 +6,8 @@
 # itself, not a wrapper that could outlive it. FTI_LOCK_HOST needs the memlock limit raised
 # (LimitMEMLOCK=infinity under systemd); check the log for "locked (VmLck".
 # Every switch below is a default: a value the caller already exported wins (an A/B can turn one off).
+# --batch 49152: a long prompt is streamed in 48K-token calls, each one sweep of the experts over PCIe (48K prompt -7.7%,
+# 96K -6.7%; the prefill borrows up to 11.7 GB of the expert tier instead of 7, returned after the prompt).
 set -e
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 LLAMA=${FTI_B70_LLAMA:-$HOME/src/llama-b70}
@@ -60,5 +62,5 @@ if [ -n "${FTI_B70_MTP:-}" ]; then
   MTP=(--vram 24 --mtp "$FTI_B70_MTP" --mtp-drafts 2)
 fi
 exec "$HERE/build/fti-server" "$HEAD" \
-    --ctx 131072 --kv q8_0 --vram 25 --ram 13 --batch 16384 --prefill-chunk 6144 --reserve 2048 --prefix-cache 3 \
+    --ctx 131072 --kv q8_0 --vram 25 --ram 13 --batch 49152 --prefill-chunk 6144 --reserve 2048 --prefix-cache 3 \
     "${MTP[@]}" "$@"

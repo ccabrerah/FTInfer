@@ -148,6 +148,19 @@ bool engine::init(const model_index * hot, const model_index * cold,
     }
 
     if (!w_.init(hot, cfg.use_gpu, backend_dir, err)) return false;
+    {   // hyper-connection mixers: down and inject read the same normalized residual, so prompts run them as one
+        // matmul (one conversion of the residual instead of two); FTI_HC_SPLIT=1: two, as before
+        int n_ok = 0, n_try = 0;
+        if (!getenv("FTI_HC_SPLIT"))
+            for (uint32_t il = 0; il < hp_.n_layer; il++)
+                for (const char * p : { "hc_attn", "hc_ffn" }) {
+                    const std::string b = "blk." + std::to_string(il) + "." + p;
+                    if (!hot->find(b + "_inject.weight")) continue;
+                    n_try++;
+                    n_ok += w_.declare_rows_pair(b + "_down.weight", b + "_inject.weight", b + "_down_inject.weight") != nullptr;
+                }
+        if (n_try) fprintf(stderr, "[fti] hyper-connection down+inject as one matmul in prompts: %d of %d mixers\n", n_ok, n_try);
+    }
     if (!w_.declare_dense_core(err)) return false;
     if (!w_.commit(err)) return false;
 

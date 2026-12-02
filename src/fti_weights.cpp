@@ -234,6 +234,25 @@ bool weights::commit(std::string & err) {
     return ok;
 }
 
+ggml_tensor * weights::declare_rows_pair(const std::string & an, const std::string & bn, const std::string & name) {
+    if (by_name_.count(an) || by_name_.count(bn) || by_name_.count(name)) return nullptr;
+    const tensor_ref * ra = mi_->find(an), * rb = mi_->find(bn);
+    if (!ra || !rb || ra->type != rb->type || ra->ne[0] != rb->ne[0] || ra->ne[2] != 1 || ra->ne[3] != 1 ||
+        rb->ne[2] != 1 || rb->ne[3] != 1) return nullptr;
+    ggml_tensor * t = ggml_new_tensor_2d(ctx_, ra->type, ra->ne[0], ra->ne[1] + rb->ne[1]);
+    if (!t || ggml_nbytes(t) != (size_t) ra->nbytes + rb->nbytes) return nullptr;
+    ggml_set_name(t, name.c_str());
+    ggml_tensor * va = ggml_view_2d(ctx_, t, ra->ne[0], ra->ne[1], t->nb[1], 0);
+    ggml_tensor * vb = ggml_view_2d(ctx_, t, rb->ne[0], rb->ne[1], t->nb[1], (size_t) ra->ne[1] * t->nb[1]);
+    ggml_set_name(va, an.c_str());
+    ggml_set_name(vb, bn.c_str());
+    by_name_[name] = t; by_name_[an] = va; by_name_[bn] = vb;
+    pending_.emplace_back(va, ra);
+    pending_.emplace_back(vb, rb);
+    declared_bytes_ += ra->nbytes + rb->nbytes;
+    return t;
+}
+
 ggml_tensor * weights::get(const std::string & name) const {
     auto it = by_name_.find(name);
     return it == by_name_.end() ? nullptr : it->second;

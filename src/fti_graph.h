@@ -246,8 +246,10 @@ public:
     // hc_head_* mixer. `ffn` picks which of the two per-layer modules to use.
     ggml_tensor * hc_mix(ggml_tensor * x, int il, bool ffn, ggml_tensor ** inject);
     // The same mixer with its tensors given explicitly (the MTP head's own mixer).
+    // w_cat (optional): w_down's rows followed by w_inject's in one tensor (weights::declare_rows_pair); prompts then run the
+    // two matmuls over the normalized residual as one (one conversion of the residual instead of two).
     ggml_tensor * hc_mix_w(ggml_tensor * x, ggml_tensor * w_norm, ggml_tensor * w_down, ggml_tensor * w_up,
-                           ggml_tensor * w_inject, ggml_tensor ** inject);
+                           ggml_tensor * w_inject, ggml_tensor ** inject, ggml_tensor * w_cat = nullptr);
 
     // The nextn/MTP draft head, wired as llama.cpp's graph_mtp: the trunk's wide
     // residual of token p (`h`, [n_embd, hc, T]) and the embedding of token p+1

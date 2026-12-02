@@ -52,6 +52,10 @@ public:
     bool declare_all_mapped(std::string & err);
 
     ggml_tensor * get(const std::string & name) const;
+    // Before commit: declare `name` as the rows of `a` followed by the rows of `b` (same type and row length, 2-D), and
+    // `a` and `b` as views of it, so one matmul can run over both. No extra memory. nullptr if the shapes do not fit
+    // or either is already declared.
+    ggml_tensor * declare_rows_pair(const std::string & a, const std::string & b, const std::string & name);
 
     ggml_context *             ctx()     const { return ctx_; }
     ggml_backend_t             backend() const { return backend_; }

@@ -32,6 +32,7 @@ ggml_tensor * graph_builder::hc_mix(ggml_tensor * x, int il, bool ffn, ggml_tens
     ggml_tensor * w_down;
     ggml_tensor * w_up;
     ggml_tensor * w_inject = nullptr;
+    ggml_tensor * w_cat = nullptr;
     if (il < 0) {
         w_norm = W("output_hc_norm.weight");
         w_down = W("output_hc_down.weight");
@@ -42,12 +43,14 @@ ggml_tensor * graph_builder::hc_mix(ggml_tensor * x, int il, bool ffn, ggml_tens
         w_down   = Wl(il, (std::string(p) + "_down.weight").c_str());
         w_up     = Wl(il, (std::string(p) + "_up.weight").c_str());
         w_inject = Wl(il, (std::string(p) + "_inject.weight").c_str());
+        w_cat    = w_->get("blk." + std::to_string(il) + "." + p + "_down_inject.weight");   // absent: two matmuls
     }
-    return hc_mix_w(x, w_norm, w_down, w_up, w_inject, inject);
+    return hc_mix_w(x, w_norm, w_down, w_up, w_inject, inject, w_cat);
 }
 
 ggml_tensor * graph_builder::hc_mix_w(ggml_tensor * x, ggml_tensor * w_norm, ggml_tensor * w_down,
-                                      ggml_tensor * w_up, ggml_tensor * w_inject, ggml_tensor ** inject) {
+                                      ggml_tensor * w_up, ggml_tensor * w_inject, ggml_tensor ** inject,
+                                      ggml_tensor * w_cat) {
     const int64_t hc      = hp_->hc_count;
     const int64_t n_embd  = hp_->n_embd;
     const int64_t hc_dim  = hc * n_embd;
@@ -68,7 +71,18 @@ ggml_tensor * graph_builder::hc_mix_w(ggml_tensor * x, ggml_tensor * w_norm, ggm
         xn = ggml_mul(ctx0, xn, w_norm);
     }
 
-    ggml_tensor * lo = ggml_mul_mat(ctx0, w_down, xn);                 // [hc_lr, T]
+    ggml_tensor * lo;
+    // Prompts (more than 16 rows): down and inject as one matmul over xn, then the two row ranges. Not in decode or
+    // verify steps, where the two copies would cost more than the conversion they save.
+    if (w_cat && inject && w_inject && nt > 16) {
+        ggml_tensor * mm = ggml_mul_mat(ctx0, w_cat, xn);               // [hc_lr + hc, T]
+        const int64_t lr = w_down->ne[1];
+        lo      = ggml_cont(ctx0, ggml_view_2d(ctx0, mm, lr, nt, mm->nb[1], 0));
+        *inject = ggml_cont(ctx0, ggml_view_2d(ctx0, mm, w_inject->ne[1], nt, mm->nb[1], (size_t) lr * ggml_element_size(mm)));
+        inject  = nullptr;                                              // done
+    } else {
+        lo = ggml_mul_mat(ctx0, w_down, xn);                            // [hc_lr, T]
+    }
     lo = ggml_silu(ctx0, hp_->hc_down_prescaled ? lo : ggml_scale(ctx0, lo, 1.0f / (float) hc));
     ggml_tensor * gate_in = ggml_mul_mat(ctx0, w_up, lo);              // [hc_dim, T]
 

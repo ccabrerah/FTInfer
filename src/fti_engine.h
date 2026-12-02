@@ -438,6 +438,9 @@ private:
     expert_cache   ec_;
     state          st_;
     prefill_streamer pf_;   // bulk expert reader, prefill only
+public:
+    const prefill_streamer & pf_stats() const { return pf_; }
+private:
 
     // A decode-time graph for a gated-DeltaNet layer references nothing that
     // changes with position: no n_past, no n_kv, no mask. Those 36 of 48 layers

@@ -414,6 +414,21 @@ day (below).
   layer; but the chunk's dense graph and a 12,288-token prefill did not move (dense graphs 10.7-11.1 s against
   10.7-10.9 s): the prefix-truncated profile charged it time the full graph overlaps.
 
+### Prefill uploads on a side queue (`FTI_PF_SIDE_UPLOAD`, 2026-12-01, never merged)
+
+- **What it did:** the long-prompt path's per-layer expert uploads (host to device, ~0.9 GB a layer) went to patch 33's
+  side queue, issued by their own thread and released just after the layer's first dense graph was submitted, so they
+  would overlap the dense graphs instead of sitting between them and the MoE on the compute queue. Optionally the host
+  staging from SYCL's own host allocator (`FTI_PF_USM_HOST`) instead of locked-and-imported memory.
+- **Data:** exact (per-layer prefill hashes identical). The host's blocking time went away (expert reads 4.0 -> 0.9 s at
+  12K, 7.7 -> 0.5 s at 48K) but the dense graphs ran slower by about the copies' time (11.2 -> 14.3 s at 12K, 39.7 ->
+  46.2 s at 48K) whether issued from the main thread or a helper, before or after the graph's submission, from imported
+  or USM host memory, with the Level Zero copy engines forced on or immediate command lists off: on this machine the GPU
+  does not run these copies beside compute. Net 26.1 -> 25.0 s (12K), 81.1 -> 79.0 s (48K); the benchmark unchanged
+  (prefill 220.8 vs 219.6 s), its prompts mostly taking the batched path.
+- **Why not:** ~130 lines for 3-4% on synthetic long prompts and nothing on the benchmark. The host-device link is PCIe
+  3.0 x16 here (the Ryzen 7 5700 is a Cezanne part): ~12.5 GB/s for every copy.
+
 ## Notes for anyone measuring here again
 
 - **Replay NLL is not a placement-independent number.** Expert placement differs between runs (it depends on

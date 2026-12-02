@@ -1,0 +1,52 @@
+patch 51: the engine's SOA weight types (Q2_0_SOA, IQ4_NL_SOA, Q8_0_SOA; patches 09, 17, 31) in the grouped dequant-GEMM.
+They are q2_0 / iq4_nl / q8_0 in the reorder layout (each 2-D slice as [codes][scales]), so the grouped entry points
+take them as the base type with reordered = true. The VRAM expert tier keeps its down projections in these types, and
+a prompt's MUL_MAT_ID over them ran upstream's per-expert loop: a dequantize, an activation convert and a library GEMM
+per active expert (~8,000 launches for a 115-token prompt). Now one grouped launch per op (the ESIMD kernel for
+iq4_nl, the joint_matrix one with patch 50's A stage for q2_0). Replay NLL after a 400-token prompt 0.5043 -> 0.4933.
+
+diff --git a/ggml/src/ggml-sycl/fused-gemm.cpp b/ggml/src/ggml-sycl/fused-gemm.cpp
+--- a/ggml/src/ggml-sycl/fused-gemm.cpp
++++ b/ggml/src/ggml-sycl/fused-gemm.cpp
+@@ -1276,11 +1276,25 @@
+     });
+ }
+ 
++// patch 51: the engine's SOA weight types (patches 09, 17, 31) are q2_0, iq4_nl and q8_0 in the reorder layout --
++// each 2-D slice as [codes][scales], what reorder_qw() writes for a MUL_MAT_ID weight -- so the grouped GEMM takes them
++// as such. Without this a prompt's MUL_MAT_ID over them ran upstream's per-expert loop (a dequantize + a library GEMM
++// per active expert).
++static void fg_soa_type(ggml_type & t, bool & reordered) {
++    switch (t) {
++        case GGML_TYPE_Q2_0_SOA:   t = GGML_TYPE_Q2_0;   reordered = true; break;
++        case GGML_TYPE_IQ4_NL_SOA: t = GGML_TYPE_IQ4_NL; reordered = true; break;
++        case GGML_TYPE_Q8_0_SOA:   t = GGML_TYPE_Q8_0;   reordered = true; break;
++        default: break;
++    }
++}
++
+ bool ggml_sycl_grouped_dequant_gemm(ggml_type src0_type, bool reordered, const void * src0_base, size_t expert_stride,
+                                     const float * src1, int32_t src1_prec, float * dst,
+                                     const int64_t * expert_row_offsets, int64_t n_as, int64_t M, int64_t K,
+                                     int64_t total_rows, std::vector<ggml_sycl_grouped_gemm_tile> & tiles,
+                                     ggml_sycl_pool & pool, dpct::queue_ptr stream) {
++    fg_soa_type(src0_type, reordered);
+     int64_t n_active = 0;
+     for (int64_t e = 0; e < n_as; ++e) {
+         n_active += expert_row_offsets[e + 1] > expert_row_offsets[e];
+@@ -1478,6 +1492,7 @@
+ bool ggml_sycl_grouped_dequant_gemm_device_supported(ggml_type src0_type, bool reordered, int32_t src1_prec,
+                                                       int64_t n_as, int64_t n_ids, int64_t n_tokens,
+                                                       int64_t M, int64_t K, dpct::queue_ptr stream) {
++    fg_soa_type(src0_type, reordered);
+     if (n_as <= 0 || n_as > GGML_SYCL_MMID_SCHED_MAX_EXPERTS || n_ids <= 0 || n_tokens <= 0 ||
+         n_ids > INT32_MAX / n_tokens) {
+         return false;
+@@ -1514,6 +1529,7 @@
+                                            const int32_t * ids_dev, size_t ids_token_stride, int64_t n_as,
+                                            int64_t n_ids, int64_t n_tokens, int64_t M, int64_t K, ggml_sycl_pool & pool,
+                                            dpct::queue_ptr stream) {
++    fg_soa_type(src0_type, reordered);
+     if (src1.ne1 <= 0 || dst.ne1 <= 0 ||
+         !ggml_sycl_grouped_dequant_gemm_device_supported(src0_type, reordered, src1_prec, n_as, n_ids,
+                                                         n_tokens, M, K, stream)) {
